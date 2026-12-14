@@ -6,6 +6,7 @@
 //! corpus-driven conformance tests keep the faces honest.
 
 pub mod formulas;
+pub mod index;
 pub mod weights;
 
 /// Version of this crate.
