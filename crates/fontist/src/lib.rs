@@ -7,6 +7,7 @@
 
 pub mod formulas;
 pub mod index;
+pub mod styles;
 pub mod weights;
 
 /// Version of this crate.
