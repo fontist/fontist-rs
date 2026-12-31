@@ -10,5 +10,6 @@ description = "Rust core for Fontist: formulas, manifests, weights"
 serde = { workspace = true }
 serde_yaml = { workspace = true }
 serde_json = { workspace = true }
+fontisan = { workspace = true }
 
 [dev-dependencies]
