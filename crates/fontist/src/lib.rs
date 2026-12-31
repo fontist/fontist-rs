@@ -1,14 +1,21 @@
-//! Rust core for Fontist: formulas, manifests, weights.
+//! Rust core for Fontist: formulas, manifests, weights, install planning.
 //!
 //! The kernel the language faces consume: fontist-ruby through magnus,
 //! fontist-py through pyo3, fontist-ts/wasm through wasm-bindgen. The
 //! semantics mirror the Ruby gem (`fontist/fontist`) module for module;
 //! corpus-driven conformance tests keep the faces honest.
 
+pub mod format_spec;
 pub mod formulas;
 pub mod index;
+pub mod located;
+pub mod manifest;
+pub mod plan;
 pub mod styles;
 pub mod weights;
+
+#[cfg(test)]
+mod test_support;
 
 /// Version of this crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
