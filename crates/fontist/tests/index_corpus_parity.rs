@@ -101,7 +101,7 @@ fn ruby_indexes(corpus: &Path, files: &[(String, String)]) -> FormulaIndexes {
         .env("FONTIST_CORPUS", corpus)
         .env("FONTIST_FILE_LIST", &list)
         .env("FONTIST_INDEX_OUT", &out)
-        .env("FONTIST_PATH", &std::env::temp_dir().join(format!("fontist-rs-index-home-{}", std::process::id())))
+        .env("FONTIST_PATH", std::env::temp_dir().join(format!("fontist-rs-index-home-{}", std::process::id())))
         .status()
         .expect("spawn bundle exec ruby");
     assert!(status.success(), "ruby index dump failed: {status}");
