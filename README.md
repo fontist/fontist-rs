@@ -1,35 +1,52 @@
 # fontist-rs
 
-Rust core for Fontist: formulas, manifests, weights. The kernel the
-language faces consume:
+Rust core for Fontist: formulas, manifests, weights, install planning.
+The kernel the language faces consume:
 
 - [`fontist/fontist`](https://github.com/fontist/fontist) (Ruby) through magnus — the `:native` product tier
 - [`fontist/fontist-py`](https://github.com/fontist/fontist-py) (Python) through pyo3
 - [`fontist/fontist-ts`](https://github.com/fontist/fontist-ts) (TypeScript/WASM) through wasm-bindgen
 
-## Status
+## Modules
 
-Bootstrap. `crates/fontist` carries the first two kernels, mirrored
-module-for-module from the Ruby gem:
+`crates/fontist` mirrors the Ruby gem module-for-module:
 
-- `weights` — the canonical CSS name mapping (`Weights.canonical_for`)
-- `formulas` — the v5 formula model and the `[family_name, type]`-keyed
-  declared-weight map (fontist/formulas#327, fontist/fontist#603)
+- `formulas` — the v5 formula model (`fonts`, `font_collections`), `all_fonts`
+  with collection `filename`/`source_filename` substitution, and
+  `DeclaredWeights` keyed by `[family_name, type]` (fontist/formulas#327,
+  fontist/fontist#603)
+- `weights` — `canonical_for`, `pure_weight_name`, OS/2 `usWeightClass`
+  reading through [`fontisan-rs`](https://github.com/fontist/fontisan-rs)
+  (`file_weight`, per collection face), `resolve` (declared → OS/2 →
+  canonical name), and `weights_for` (family + typographic + pure-weight
+  sibling cuts, variable files skipped, folded named-instance labels)
+- `index` — the formula index build (`build_indexes`: default-family,
+  preferred-family and filename indexes)
+- `styles` — `Css::Styles` face resolution, `parse`/`token`, and
+  `faces_from_yaml`
+- `format_spec` — `FormatSpec` (`from_options`, format/variable/axes
+  predicates, weights request, instance coordinates)
+- `manifest` — `locate`: per-label static default, variable-only fallback,
+  `variable:` preference, `all_variants`, and per-`[style label, weight]` cut
+  grouping (fontist/fontist#601)
+- `plan` — install planning for a weights request: named-instance and
+  sibling weight-family selection and variable instancing requests
+  (fontist/fontist#591, #607)
 
-## Scope of the port
+## Conformance
 
-Tracked in the issues; the order follows the Ruby gem's weight machinery:
-
-1. formula model (v5 schema) — done
-2. weights resolution (canonical map; OS/2 reading moves to
-   [`fontisan-rs`](https://github.com/fontist/fontisan-rs), which already
-   parses SFNT tables)
-3. manifest format spec and the static/variable selection contract
-   (fontist/fontist#601)
-4. install planning (named-instance selection, fontist/fontist#591)
-5. conformance corpus: the faces run the
-   [`fontist/formulas`](https://github.com/fontist/formulas) corpus
-   through the same decisions the Ruby gem makes
+- Unit tests cover each module, including OS/2 reads over minimal sfnt/TTC
+  fixtures.
+- `tests/corpus_conformance.rs` runs the
+  [`fontist/formulas`](https://github.com/fontist/formulas) corpus through
+  the kernels and compares every decision with goldens generated from the
+  Ruby tier by `scripts/generate_corpus_goldens.rb`
+  (`tests/goldens/corpus_goldens.json`). The corpus is resolved from
+  `FONTIST_CORPUS`, `.corpus/formulas/Formulas`, or
+  `~/.fontist/formulas/Formulas`; CI fetches the pinned commit.
+- `tests/index_corpus_parity.rs`, `tests/styles_corpus_parity.rs` and
+  `tests/weights_ruby_parity.rs` are gated on `FONTIST_REPO` and compare
+  directly against the Ruby gem.
 
 ## Conventions
 

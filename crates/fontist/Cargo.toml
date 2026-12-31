@@ -13,3 +13,4 @@ serde_json = { workspace = true }
 fontisan = { workspace = true }
 
 [dev-dependencies]
+sha2 = "0.10"
