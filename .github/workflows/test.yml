@@ -21,3 +21,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo clippy --workspace -- -D warnings
+
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The goldens were generated from the Ruby tier at this formulas commit;
+      # the corpus is fetched so the conformance test runs on every PR instead
+      # of skipping.
+      - name: Fetch the pinned formulas corpus
+        run: |
+          git init -q .corpus/formulas
+          git -C .corpus/formulas remote add origin https://github.com/fontist/formulas.git
+          git -C .corpus/formulas sparse-checkout init --cone
+          git -C .corpus/formulas sparse-checkout set Formulas
+          git -C .corpus/formulas fetch -q --depth=1 origin c8440535edb6661252c8bbf6bf05bcb782096581
+          git -C .corpus/formulas checkout -q FETCH_HEAD
+      - name: Run the corpus conformance test
+        env:
+          FONTIST_CORPUS: ${{ github.workspace }}/.corpus/formulas/Formulas
+          FONTIST_REQUIRE_CORPUS: "1"
+        run: cargo test --workspace --test corpus_conformance --locked

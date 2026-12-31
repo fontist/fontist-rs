@@ -85,8 +85,16 @@ impl Style {
 }
 
 impl Formula {
+    /// Parses one v5 formula document. The YAML is read into a generic JSON
+    /// value first so duplicate mapping keys follow the Ruby tier's YAML
+    /// parser (last value wins, e.g. a duplicated `weight:` in a collection
+    /// style) instead of failing a derived-deserializer duplicate-field
+    /// check.
     pub fn from_yaml_str(yaml: &str) -> Result<Self, serde_yaml::Error> {
-        serde_yaml::from_str(yaml)
+        let value: serde_json::Value = serde_yaml::from_str(yaml)?;
+        serde_json::from_value(value).map_err(|error| {
+            <serde_yaml::Error as serde::de::Error>::custom(error.to_string())
+        })
     }
 
     /// Declared weight per `[family_name, type]`, lowercase both sides —
@@ -300,5 +308,26 @@ font_collections:
         let display = &fonts[2].styles[0];
         assert_eq!(display.font.as_deref(), Some("Nacelle.ttc"));
         assert_eq!(display.source_font.as_deref(), Some("Nacelle.zip"));
+    }
+
+    #[test]
+    fn duplicate_yaml_keys_keep_the_last_value_like_ruby() {
+        // Some corpus formulas repeat a collection style's `weight:` line;
+        // Ruby's YAML parser keeps the last mapping value.
+        let yaml = r#"---
+schema_version: 5
+font_collections:
+- filename: Pack.ttc
+  fonts:
+  - name: Pack
+    styles:
+    - family_name: Pack
+      type: Bold
+      weight: 400
+      weight: 600
+"#;
+        let formula = Formula::from_yaml_str(yaml).expect("parse duplicate keys");
+        let style = &formula.all_fonts()[0].styles[0];
+        assert_eq!(style.weight, Some(600));
     }
 }
