@@ -1,6 +1,8 @@
-//! The v5 formula model, mirroring `Fontist::Formula`'s declarations that
-//! the weights, manifest and install-planning machinery reads: families,
-//! collections, styles, and the per-style `weight:` layer.
+//! The formula model, mirroring `Fontist::Formula`'s declarations that the
+//! weights, manifest and install-planning machinery reads: families,
+//! collections, styles, the per-style `weight:` layer, and the optional
+//! schema v6 metadata (`fontist/formulas#364`) exposed through
+//! [`Formula::metadata`].
 //!
 //! Declarations belong to the style that made them: families of one formula
 //! share style types ("Regular", "Italic"), so a type alone would let a
@@ -14,12 +16,23 @@
 //! style's `font` and `source_font` come from its collection's `filename`
 //! and `source_filename`, and its declarations count the same as a
 //! top-level family's.
+//!
+//! Schema version handling: v4 formulas omit `schema_version` (effective
+//! version 4), v5 declares 5, and v6 declares 6. v6 is a backward-compatible
+//! extension of v5, so [`Formula::v5_compatible`] is true for 5 and 6 while
+//! [`Formula::effective_schema_version`] reports the declared version.
 
+use crate::metadata::{
+    ColorFormat, EmbeddingRestriction, FormulaMetadata, NamedInstance, StyleMetadata,
+    StyleMetadataEntry, UnicodeCoverage, VariationAxis,
+};
 use serde::Deserialize;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Formula {
+    #[serde(default)]
+    pub schema_version: Option<u32>,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -74,6 +87,27 @@ pub struct Style {
     pub full_name: Option<String>,
     #[serde(default)]
     pub post_script_name: Option<String>,
+    /// OS/2 fsType embedding restriction labels (present since v4/v5).
+    #[serde(default)]
+    pub embedding: Vec<EmbeddingRestriction>,
+    /// Schema v6 metadata: Unicode coverage from the font's cmap.
+    #[serde(default)]
+    pub unicode: Option<UnicodeCoverage>,
+    /// Schema v6 metadata: GSUB/GPOS feature tags, sorted and unique.
+    #[serde(default)]
+    pub opentype_features: Vec<String>,
+    /// Schema v6 metadata: color-font capabilities.
+    #[serde(default)]
+    pub color_formats: Vec<ColorFormat>,
+    /// Schema v6 metadata: variable-font axes from fvar.
+    #[serde(default)]
+    pub axes: Vec<VariationAxis>,
+    /// Schema v6 metadata: named instances from fvar.
+    #[serde(default)]
+    pub named_instances: Vec<NamedInstance>,
+    /// Schema v6 metadata: raw OS/2 fsType bitfield.
+    #[serde(default)]
+    pub fs_type: Option<u32>,
 }
 
 impl Style {
@@ -81,6 +115,25 @@ impl Style {
     /// true; absent or false is a static cut.
     pub fn variable_font(&self) -> bool {
         self.variable_font == Some(true)
+    }
+
+    /// The style's v6 metadata with absent fields omitted on serialization.
+    pub fn metadata(&self) -> StyleMetadata {
+        StyleMetadata {
+            unicode: self.unicode.clone(),
+            opentype_features: self.opentype_features.clone(),
+            color_formats: self.color_formats.clone(),
+            axes: self.axes.clone(),
+            named_instances: self.named_instances.clone(),
+            fs_type: self.fs_type,
+            embedding: self.embedding.clone(),
+        }
+    }
+
+    /// Whether the style carries at least one v6 metadata field — the rule
+    /// the public catalog uses to include a style.
+    pub fn has_v6_metadata(&self) -> bool {
+        !self.metadata().is_empty()
     }
 }
 
@@ -94,6 +147,58 @@ impl Formula {
         let value: serde_json::Value = serde_yaml::from_str(yaml)?;
         serde_json::from_value(value)
             .map_err(|error| <serde_yaml::Error as serde::de::Error>::custom(error.to_string()))
+    }
+
+    /// The effective schema version: the declared `schema_version:`, or 4
+    /// for legacy formulas that omit it.
+    pub fn effective_schema_version(&self) -> u32 {
+        self.schema_version.unwrap_or(4)
+    }
+
+    /// Whether the formula uses the v5-compatible selection model. Schema
+    /// version 6 is a backward-compatible extension of v5, so both 5 and 6
+    /// report true.
+    pub fn v5_compatible(&self) -> bool {
+        matches!(self.schema_version, Some(5) | Some(6))
+    }
+
+    /// Whether the formula declares schema version 6.
+    pub fn v6(&self) -> bool {
+        self.schema_version == Some(6)
+    }
+
+    /// The catalog metadata projection of the formula: schema flags and the
+    /// metadata-bearing styles in [`Formula::all_fonts`] order (collection
+    /// styles carry the collection's filename substitution). Mirrors the
+    /// public `formula-metadata.json` style contract: absent v6 fields are
+    /// omitted and empty arrays/false flags are not serialized.
+    pub fn metadata(&self) -> FormulaMetadata {
+        let styles: Vec<StyleMetadataEntry> = self
+            .all_fonts()
+            .into_iter()
+            .flat_map(|family| family.styles)
+            .filter(Style::has_v6_metadata)
+            .map(|style| {
+                let metadata = style.metadata();
+                let variable_font = style.variable_font();
+                StyleMetadataEntry {
+                    family_name: style.family_name,
+                    style_type: style.style_type,
+                    font: style.font,
+                    formats: style.formats,
+                    variable_font,
+                    variable_axes: style.variable_axes,
+                    weight: style.weight,
+                    metadata,
+                }
+            })
+            .collect();
+        FormulaMetadata {
+            schema_version: self.schema_version,
+            v5_compatible: self.v5_compatible(),
+            has_metadata: !styles.is_empty(),
+            styles,
+        }
     }
 
     /// Declared weight per `[family_name, type]`, lowercase both sides —
@@ -347,5 +452,129 @@ font_collections:
         let formula = Formula::from_yaml_str(yaml).expect("parse duplicate keys");
         let style = &formula.all_fonts()[0].styles[0];
         assert_eq!(style.weight, Some(600));
+    }
+
+    const V6_EXAMPLE: &str = include_str!("../tests/fixtures/v6_example.yml");
+    const V5_LEGACY: &str = include_str!("../tests/fixtures/v5_legacy.yml");
+    const V4_LEGACY: &str = include_str!("../tests/fixtures/v4_legacy.yml");
+
+    #[test]
+    fn parses_v6_style_metadata() {
+        let formula = Formula::from_yaml_str(V6_EXAMPLE).expect("parse v6");
+        assert_eq!(formula.schema_version, Some(6));
+        assert!(formula.v6());
+        assert!(formula.v5_compatible());
+        assert_eq!(formula.effective_schema_version(), 6);
+
+        let style = &formula.all_fonts()[0].styles[0];
+        let unicode = style.unicode.as_ref().expect("unicode");
+        assert_eq!(unicode.total_codepoints, 191);
+        assert_eq!(unicode.ranges, ["U+0020-007E", "U+00A0-00FF"]);
+        assert_eq!(unicode.blocks, ["Basic Latin", "Latin-1 Supplement"]);
+        assert_eq!(unicode.scripts, ["Latin"]);
+        assert_eq!(style.opentype_features, ["calt", "kern", "liga"]);
+        assert_eq!(
+            style.color_formats,
+            [ColorFormat::ColrV1, ColorFormat::Cpal]
+        );
+        assert_eq!(style.axes.len(), 2);
+        assert_eq!(style.axes[0].tag, "wght");
+        assert_eq!(style.axes[0].name.as_deref(), Some("Weight"));
+        assert_eq!(style.axes[0].min, 100.0);
+        assert_eq!(style.axes[0].default_value, 400.0);
+        assert_eq!(style.axes[0].max, 900.0);
+        assert_eq!(style.named_instances.len(), 2);
+        assert_eq!(style.named_instances[0].name, "Regular");
+        assert_eq!(
+            style.named_instances[0].coordinates.get("wght"),
+            Some(&400.0)
+        );
+        assert_eq!(style.fs_type, Some(8));
+        assert_eq!(style.embedding, [EmbeddingRestriction::Editable]);
+    }
+
+    #[test]
+    fn metadata_projection_matches_the_catalog_contract() {
+        let formula = Formula::from_yaml_str(V6_EXAMPLE).expect("parse v6");
+        let metadata = formula.metadata();
+        assert_eq!(metadata.schema_version, Some(6));
+        assert!(metadata.v5_compatible);
+        assert!(metadata.has_metadata);
+        assert_eq!(metadata.styles.len(), 2);
+
+        let expected_first = serde_json::json!({
+            "family_name": "V6 Example",
+            "type": "Regular",
+            "font": "V6Example-Regular.ttf",
+            "formats": ["ttf"],
+            "variable_font": true,
+            "variable_axes": ["wght", "opsz"],
+            "weight": 400,
+            "unicode": {
+                "total_codepoints": 191,
+                "ranges": ["U+0020-007E", "U+00A0-00FF"],
+                "blocks": ["Basic Latin", "Latin-1 Supplement"],
+                "scripts": ["Latin"]
+            },
+            "opentype_features": ["calt", "kern", "liga"],
+            "color_formats": ["colr_v1", "cpal"],
+            "axes": [
+                {"tag": "wght", "name": "Weight", "min": 100.0, "default": 400.0, "max": 900.0},
+                {"tag": "opsz", "name": "Optical Size", "min": 8.0, "default": 14.0, "max": 144.0}
+            ],
+            "named_instances": [
+                {"name": "Regular", "postscript_name": "V6Example-Regular", "coordinates": {"opsz": 14.0, "wght": 400.0}},
+                {"name": "Bold", "postscript_name": "V6Example-Bold", "coordinates": {"opsz": 14.0, "wght": 700.0}}
+            ],
+            "fs_type": 8,
+            "embedding": ["editable"]
+        });
+        assert_eq!(
+            serde_json::to_value(&metadata.styles[0]).expect("encode style"),
+            expected_first
+        );
+
+        // Collection styles carry the collection's filename substitution.
+        let expected_collection = serde_json::json!({
+            "family_name": "V6 Example Collection",
+            "type": "Regular",
+            "font": "V6Example.ttc",
+            "unicode": {"total_codepoints": 2, "ranges": ["U+0041-0042"]},
+            "color_formats": ["svg"],
+            "fs_type": 0
+        });
+        assert_eq!(
+            serde_json::to_value(&metadata.styles[1]).expect("encode collection style"),
+            expected_collection
+        );
+    }
+
+    #[test]
+    fn v5_and_v4_formulas_stay_backward_compatible() {
+        let v5 = Formula::from_yaml_str(V5_LEGACY).expect("parse v5");
+        assert_eq!(v5.schema_version, Some(5));
+        assert!(v5.v5_compatible());
+        assert!(!v5.v6());
+        assert_eq!(v5.effective_schema_version(), 5);
+        assert_eq!(v5.metadata().schema_version, Some(5));
+        assert!(v5.metadata().v5_compatible);
+        // embedding is already a v4/v5 field; the catalog rule counts it.
+        assert_eq!(v5.metadata().styles.len(), 1);
+        assert_eq!(
+            v5.metadata().styles[0].metadata.embedding,
+            [EmbeddingRestriction::RestrictedLicense]
+        );
+
+        let v4 = Formula::from_yaml_str(V4_LEGACY).expect("parse v4");
+        assert_eq!(v4.schema_version, None);
+        assert!(!v4.v5_compatible());
+        assert!(!v4.v6());
+        assert_eq!(v4.effective_schema_version(), 4);
+        assert!(!v4.metadata().has_metadata);
+        assert!(v4.metadata().styles.is_empty());
+
+        let plain_v5 = Formula::from_yaml_str(FORMULA).expect("parse v5");
+        assert!(!plain_v5.metadata().has_metadata);
+        assert!(plain_v5.metadata().styles.is_empty());
     }
 }

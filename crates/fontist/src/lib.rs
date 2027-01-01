@@ -11,6 +11,7 @@ pub mod formulas;
 pub mod index;
 pub mod located;
 pub mod manifest;
+pub mod metadata;
 pub mod plan;
 pub mod styles;
 pub mod weights;
