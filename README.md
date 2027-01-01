@@ -68,18 +68,20 @@ The kernel the language faces consume:
   `axes`, `substitute_family`, `replacement_face`, `fallback_for`,
   `postscript_face`, `families`, `family_infos`, `styles` and
   `generic_family` (fontist/fontist#706)
-- `face_facts` — the bridge from `fontisan` 0.1.8's canonical face-facts
+- `face_facts` — the bridge from `fontisan` 0.1.9's canonical face-facts
   document (`Font::face_facts_json`, `Font::traits`, `Font::codepoint_count`,
-  fontist/fontisan-rs#81) to the index face traits (names incl. WWS/localized
-  aliases, PostScript name, weight/italic, kind/class/group, fvar axis facts,
-  codepoint count) and `LocatedFont` rows; see `docs/face-facts.md` for the
-  split with fontisan-rs and remaining API needs
+  `Font::coverage_ranges`, fontist/fontisan-rs#81) to the index face traits
+  (names incl. WWS/localized aliases, PostScript name, weight/italic,
+  kind/class/group, fvar axis facts, best-Unicode-cmap coverage count,
+  coverage ranges and truncation flag) and `LocatedFont` rows; see
+  `docs/face-facts.md` for the split with fontisan-rs and remaining API
+  needs
 
 ## Features
 
 - `fontisan-engine` (default) — OS/2 weight reading and the face-fact bridge
   through `fontisan-rs` (pinned to the latest published crate,
-  `fontisan` 0.1.8).
+  `fontisan` 0.1.9).
 - `wasm` — the wasm32 C-ABI surface. Build the artifact for the TypeScript
   port without the font engine; the host reads each face's OS/2 weight and
   supplies the `(path, collection_index, weight)` rows to the kernel:

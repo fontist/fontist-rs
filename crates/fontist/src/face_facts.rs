@@ -15,9 +15,12 @@
 //! The canonical document (names incl. WWS and localized aliases, traits,
 //! kind/PANOSE, menu group, line/vertical metrics, feature inventory,
 //! variation axes with raw 16.16 values, named instance count, coverage
-//! count) is read through its JSON schema, so the mapping follows the same
-//! contract the C ABI's `OP_FACE_FACTS` (17) serves. Axis display names come
-//! from the face's `name` table by `name_id`.
+//! count and sorted inclusive coverage ranges) is read through its JSON
+//! schema, so the mapping follows the same contract the C ABI's
+//! `OP_FACE_FACTS` (17) serves. Axis display names come from the face's
+//! `name` table by `name_id`. Coverage count and ranges come from the best
+//! Unicode cmap subtable (fontisan 0.1.9 prefers format 12 over format 4), so
+//! supplementary-plane mappings are counted.
 
 use crate::located::{AxisFact, FaceKind, FontClass, FontGroup, LocatedFont};
 use serde::{Deserialize, Serialize};
@@ -54,8 +57,15 @@ pub struct FaceFacts {
     pub variable_axes: Vec<String>,
     pub axis_facts: Vec<AxisFact>,
     pub format: Option<String>,
-    /// Number of mapped codepoints in the face's chosen cmap subtable.
+    /// Number of mapped codepoints in the face's chosen (best Unicode) cmap
+    /// subtable.
     pub codepoint_count: Option<u32>,
+    /// Sorted inclusive codepoint ranges (`[start, end]`) of the face's
+    /// chosen cmap subtable, from the canonical document's `coverage.ranges`.
+    pub coverage_ranges: Vec<(u32, u32)>,
+    /// True when the canonical document truncated `coverage_ranges` at its
+    /// range cap; `codepoint_count` still counts every mapped codepoint.
+    pub coverage_ranges_truncated: bool,
 }
 
 impl FaceFacts {
@@ -160,12 +170,44 @@ mod bridge {
             .collect()
     }
 
+    /// The canonical document's `coverage.ranges` as sorted inclusive
+    /// `(start, end)` pairs, and whether the document truncated them
+    /// (`coverage.ranges_truncated`). Older documents without ranges yield
+    /// an empty list.
+    fn coverage_from_document(doc: &Value) -> (Vec<(u32, u32)>, bool) {
+        let Some(coverage) = doc.get("coverage") else {
+            return (Vec::new(), false);
+        };
+        let ranges = coverage
+            .get("ranges")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let pair = item.as_array()?;
+                        let start = u32::try_from(pair.first()?.as_u64()?).ok()?;
+                        let end = u32::try_from(pair.get(1)?.as_u64()?).ok()?;
+                        Some((start, end))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let truncated = coverage
+            .get("ranges_truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        (ranges, truncated)
+    }
+
     /// Map the canonical face-facts document (as served by
     /// `Font::face_facts_json` / the C ABI's `OP_FACE_FACTS`) to Fontist's
     /// [`FaceFacts`]. `axis_name` resolves a `name_id` to its display name
     /// (usually the face's `name` table lookup); `traits` and
     /// `codepoint_count` come from the typed `Font::traits()` /
-    /// `Font::codepoint_count()` accessors.
+    /// `Font::codepoint_count()` accessors, while `coverage_ranges` and
+    /// `coverage_ranges_truncated` are read from the document's `coverage`
+    /// object.
     pub(crate) fn face_facts_from_document(
         doc: &Value,
         axis_name: &dyn Fn(u16) -> Option<String>,
@@ -272,6 +314,7 @@ mod bridge {
         }
 
         let format = string_at(doc, "format").map(str::to_owned);
+        let (coverage_ranges, coverage_ranges_truncated) = coverage_from_document(doc);
 
         Some(FaceFacts {
             full_name,
@@ -295,6 +338,8 @@ mod bridge {
             axis_facts,
             format,
             codepoint_count: Some(codepoint_count),
+            coverage_ranges,
+            coverage_ranges_truncated,
         })
     }
 
@@ -446,7 +491,10 @@ mod document_tests {
                  "max_raw": 4718592, "name_id": 257}
             ],
             "named_instance_count": 4,
-            "coverage": {"codepoints": 1234}
+            "coverage": {
+                "codepoints": 1234,
+                "ranges": [[32, 126], [160, 255], [0x4E00, 0x4E2F]]
+            }
         })
     }
 
@@ -492,6 +540,32 @@ mod document_tests {
         assert_eq!(facts.axis_facts[1].default, 12.0);
         assert_eq!(facts.format.as_deref(), Some("otf"));
         assert_eq!(facts.codepoint_count, Some(1234));
+        assert_eq!(
+            facts.coverage_ranges,
+            vec![(32, 126), (160, 255), (0x4E00, 0x4E2F)]
+        );
+        assert!(!facts.coverage_ranges_truncated);
+    }
+
+    #[test]
+    fn coverage_ranges_are_optional_and_flag_truncation() {
+        let mut doc = canonical_document();
+        doc["coverage"] = json!({
+            "codepoints": 20000,
+            "ranges": [[65, 90], ["bad"], [128, 300]],
+            "ranges_truncated": true
+        });
+        let facts = bridge::face_facts_from_document(&doc, &|_| None, 400, false, 20000)
+            .expect("facts map");
+        assert_eq!(facts.coverage_ranges, vec![(65, 90), (128, 300)]);
+        assert!(facts.coverage_ranges_truncated);
+
+        let mut older = canonical_document();
+        older["coverage"] = json!({"codepoints": 1234});
+        let facts = bridge::face_facts_from_document(&older, &|_| None, 400, false, 1234)
+            .expect("facts map");
+        assert!(facts.coverage_ranges.is_empty());
+        assert!(!facts.coverage_ranges_truncated);
     }
 
     #[test]
