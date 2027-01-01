@@ -68,6 +68,7 @@ pub mod op {
     pub const FORMAT_SPEC_NEEDS_TRANSCODE: u32 = 24;
     pub const FORMAT_SPEC_INSTANCE_COORDINATES: u32 = 25;
     pub const CANONICAL_WEIGHTS: u32 = 26;
+    pub const FORMULA_METADATA: u32 = 27;
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -163,6 +164,18 @@ struct PlanInstallRequest {
     requested_weights: Vec<i32>,
     #[serde(default)]
     present_weights: Vec<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum FormulaInput {
+    Yaml(String),
+    Document(Formula),
+}
+
+#[derive(Debug, Deserialize)]
+struct FormulaMetadataRequest {
+    formula: FormulaInput,
 }
 
 #[derive(Debug, Deserialize)]
@@ -431,6 +444,15 @@ fn dispatch(op: u32, input: &[u8]) -> Result<Vec<u8>, String> {
                 .map(|(name, weight)| ((*name).to_string(), *weight))
                 .collect::<Vec<_>>(),
         ),
+        op::FORMULA_METADATA => {
+            let request: FormulaMetadataRequest = parse(input)?;
+            let formula = match request.formula {
+                FormulaInput::Yaml(yaml) => Formula::from_yaml_str(&yaml)
+                    .map_err(|error| format!("invalid formula: {error}"))?,
+                FormulaInput::Document(formula) => formula,
+            };
+            encode(&formula.metadata())
+        }
         other => Err(format!("unknown kernel op {other}")),
     }
 }
@@ -841,6 +863,57 @@ mod tests {
             error(op::FORMAT_SPEC_INSTANCE_COORDINATES, &json!("wght")),
             "Invalid instance 'wght'. Use e.g. wght=300,wdth=90"
         );
+    }
+
+    #[test]
+    fn formula_metadata_op_projects_v6_metadata() {
+        let formula = json!({
+            "schema_version": 6,
+            "font_collections": [{
+                "filename": "Pack.ttc",
+                "fonts": [{
+                    "name": "Pack",
+                    "styles": [{
+                        "family_name": "Pack",
+                        "type": "Bold",
+                        "weight": 700,
+                        "unicode": {"total_codepoints": 2, "ranges": ["U+0041-0042"]},
+                        "opentype_features": ["kern"],
+                        "color_formats": ["svg"],
+                        "axes": [{"tag": "wght", "name": "Weight", "min": 100, "default": 400, "max": 900}],
+                        "named_instances": [{"name": "Bold", "coordinates": {"wght": 700}}],
+                        "fs_type": 0
+                    }]
+                }]
+            }]
+        });
+        let metadata = call(op::FORMULA_METADATA, &json!({"formula": formula}));
+        assert_eq!(metadata["schema_version"], json!(6));
+        assert_eq!(metadata["v5_compatible"], json!(true));
+        assert_eq!(metadata["has_metadata"], json!(true));
+        let style = &metadata["styles"][0];
+        assert_eq!(style["family_name"], json!("Pack"));
+        assert_eq!(style["type"], json!("Bold"));
+        assert_eq!(style["font"], json!("Pack.ttc"));
+        assert!(style.get("variable_font").is_none());
+        assert_eq!(style["weight"], json!(700));
+        assert_eq!(style["unicode"]["ranges"], json!(["U+0041-0042"]));
+        assert_eq!(style["opentype_features"], json!(["kern"]));
+        assert_eq!(style["color_formats"], json!(["svg"]));
+        assert_eq!(style["axes"][0]["default"], json!(400.0));
+        assert_eq!(
+            style["named_instances"][0]["coordinates"]["wght"],
+            json!(700.0)
+        );
+        assert_eq!(style["fs_type"], json!(0));
+
+        // The op accepts raw formula YAML too, mirroring the Ruby kernel op.
+        let yaml = "---\nschema_version: 5\nfonts:\n- name: Plain\n  styles:\n  - family_name: Plain\n    type: Regular\n    font: Plain.ttf\n";
+        let empty = call(op::FORMULA_METADATA, &json!({"formula": yaml}));
+        assert_eq!(empty["schema_version"], json!(5));
+        assert_eq!(empty["v5_compatible"], json!(true));
+        assert_eq!(empty["has_metadata"], json!(false));
+        assert_eq!(empty["styles"], json!([]));
     }
 
     #[test]
