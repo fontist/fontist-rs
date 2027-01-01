@@ -92,9 +92,8 @@ impl Formula {
     /// check.
     pub fn from_yaml_str(yaml: &str) -> Result<Self, serde_yaml::Error> {
         let value: serde_json::Value = serde_yaml::from_str(yaml)?;
-        serde_json::from_value(value).map_err(|error| {
-            <serde_yaml::Error as serde::de::Error>::custom(error.to_string())
-        })
+        serde_json::from_value(value)
+            .map_err(|error| <serde_yaml::Error as serde::de::Error>::custom(error.to_string()))
     }
 
     /// Declared weight per `[family_name, type]`, lowercase both sides —
@@ -102,11 +101,7 @@ impl Formula {
     /// collection fonts of [`Formula::all_fonts`].
     pub fn declared_weights(&self) -> HashMap<(String, String), i32> {
         self.all_style_refs()
-            .filter_map(|style| {
-                style
-                    .weight
-                    .map(|weight| (declaration_key(style), weight))
-            })
+            .filter_map(|style| style.weight.map(|weight| (declaration_key(style), weight)))
             .collect()
     }
 
@@ -155,6 +150,26 @@ impl Formula {
             .flat_map(|family| family.styles.iter())
             .chain(collection_styles)
     }
+}
+
+/// Normalize `[family_name, style_type, weight]` rows for the
+/// declared-weight lookup where the style type may be absent: both names
+/// are lowercased and an absent type stays absent (the wasm/JS faces key a
+/// missing type separately from an empty one).
+pub fn normalize_declared_rows(
+    rows: &[(String, Option<String>, i32)],
+) -> Vec<(String, Option<String>, i32)> {
+    rows.iter()
+        .map(|(family_name, style_type, weight)| {
+            (
+                family_name.to_lowercase(),
+                style_type
+                    .as_ref()
+                    .map(|style_type| style_type.to_lowercase()),
+                *weight,
+            )
+        })
+        .collect()
 }
 
 /// The declared weights of one formula, mirroring
@@ -278,7 +293,10 @@ font_collections:
         // fontist/formulas#327: the base family keeps its own declaration
         // instead of the last family's.
         assert_eq!(declared[&("nacelle".into(), "regular".into())], 400);
-        assert_eq!(declared[&("nacelle semibold".into(), "regular".into())], 600);
+        assert_eq!(
+            declared[&("nacelle semibold".into(), "regular".into())],
+            600
+        );
         assert_eq!(declared[&("nacelle display".into(), "regular".into())], 300);
     }
 

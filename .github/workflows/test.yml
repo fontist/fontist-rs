@@ -20,7 +20,29 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - run: cargo test -p fontist --no-default-features --features wasm
       - run: cargo clippy --workspace -- -D warnings
+      - run: cargo clippy -p fontist --no-default-features --features wasm --all-targets -- -D warnings
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the wasm32 kernel surface
+        run: cargo build --release --target wasm32-unknown-unknown -p fontist --no-default-features --features wasm
+      - name: Verify the wasm exports
+        run: |
+          node --input-type=module -e "
+            import { readFileSync } from 'node:fs';
+            const module = new WebAssembly.Module(readFileSync('target/wasm32-unknown-unknown/release/fontist.wasm'));
+            const ex = new WebAssembly.Instance(module, {}).exports;
+            if (ex.fontist_kernel_abi_version() !== 1) throw new Error('ABI mismatch');
+            console.log('fontist kernel ABI', ex.fontist_kernel_abi_version());
+          "
 
   conformance:
     runs-on: ubuntu-latest
