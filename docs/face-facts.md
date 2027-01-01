@@ -78,53 +78,56 @@ face traits:
 | `weight`, `italic` | style traits |
 | `axis_facts` | variable-font axes (`tag`, `name`, `min`, `default`, `max`) |
 
+`FaceFacts` (the bridge document) also carries `codepoint_count`, the number
+of mapped codepoints in the face's chosen cmap subtable.
+
 All fields are optional and omitted from serialization when unset, so the
 older kernel operations' wire shapes are unchanged.
 
-## fontisan-rs#81 API needs
+## fontisan-rs#81 face facts
 
-The published `fontisan` crate is pinned at its latest published version
-(0.1.7). Its public sfnt model (`fontisan::sfnt::Font`, `Name`, `Os2`, `Head`,
-`Post`, `Fvar`, table directory) lets the interim `face_facts` bridge read:
-legacy and typographic names, WWS names (IDs 21/22), localized aliases,
-PostScript name, OS/2 weight and italic bits, fvar axes (converted from fixed
-16.16 raw values), file format, PANOSE-based class and a name-language /
-codepage-based group.
+This crate pins the published `fontisan` crate at **0.1.8**, which ships the
+canonical per-face facts document from fontist/fontisan-rs#81:
 
-The following per-face facts are **not** exposed by fontisan 0.1.7 and should
-be served by fontisan-rs#81 once available:
+- `fontisan::sfnt::facts::face_facts_json(&Font)` / `Font::face_facts_json()`:
+  the canonical schema (names including WWS and localized aliases, traits,
+  kind/PANOSE, menu group + native name, line and vertical metrics, feature
+  inventory, variation axes with raw 16.16 values, named instance count and
+  coverage count), shared with the C ABI's `OP_FACE_FACTS` (17).
+- `Font::traits()` (`FaceTraits { weight, italic }`), `Font::face_index()`,
+  `Font::codepoint_count()`, and the shaping entry points.
 
-1. A typed **`FaceFacts` document** per face (`font_index` of a TTC/OTC):
-   - names: family/subfamily/typographic/preferred, WWS family/subfamily,
-     localized family/style aliases, PostScript name and per-instance
-     PostScript name (fvar `postscript_name_id` / STAT, as DesignCraft's
-     `psname.rs` computes it);
-   - kind: `truetype` / `opentype` / `variable` / `color`, font class and
-     PANOSE numbers;
-   - group and native family name (from the `meta` table's `dlng`/`slng`
-     tags and name languages; the bridge uses name languages and OS/2 code
-     pages only);
-   - style traits: OS/2 weight, italic/bold, width.
-2. **Cmap coverage ranges** per face (`Vec<(u32, u32)>`), so `fallback_for`
-   and `replacement_face` can score characters without the caller building
-   ranges.
-3. **Vertical metrics and ideographic em-box facts** (`vmtx`, `VORG`,
-   `BASE`), **horizontal metrics** (`hmtx`), and **OpenType feature tags**
-   including stylistic-set names — owned by fontisan-rs for layout and
-   feature consumer contracts (not needed by Fontist's selection policy).
+`face_facts.rs` consumes that boundary: `read_face_facts` loads the face with
+`fontisan::sfnt::Font`, renders `face_facts_json()` and maps its JSON schema
+to [`FaceFacts`](crate::face_facts::FaceFacts), taking weight/italic from
+`Font::traits()` and the codepoint count from `Font::codepoint_count()`; axis
+display names resolve through the face's `name` table by `name_id`. The
+earlier interim classification code (PANOSE/IBM class, name-language and
+code-page groups) is gone — kind, class and group are fontisan-rs facts.
 
-The Rust side should expose one call per face index (e.g.
-`Font::face_facts(index) -> FaceFacts`) and a batch scan entry
-(`scan_face_facts(paths)`) mirroring the existing `scan` rows, so Fontist's
-index build consumes it without reading tables itself. Once that exists,
-`face_facts.rs` shrinks to a thin adapter; the policy modules in `scoped`,
-`generic`, `metric`, `fallback`, `env` and `fontconfig` do not change.
+Still open beyond the current canonical document (none blocks Fontist's
+selection policy; callers supply coverage themselves where needed):
+
+1. **Cmap coverage ranges** per face (`Vec<(u32, u32)>`): the document carries
+   the mapped codepoint count only. `scoped::fallback_for` and
+   `replacement_face` take caller-supplied ranges (`Coverage`), so this is a
+   convenience API for hosts rather than a policy gap.
+2. **Per-instance PostScript names** (`psname` helpers) when a variable
+   font's named instances need distinct PostScript names; the index stores
+   the file face's PostScript name.
+3. Vertical metrics, line metrics and OpenType feature tags are in the
+   canonical document (and typed accessors) but are not projected into the
+   index: Fontist's discovery/resolution/fallback policy does not use them.
+
+The policy modules in `scoped`, `generic`, `metric`, `fallback`, `env` and
+`fontconfig` do not depend on fontisan-rs at all; they consume only
+`LocatedFont` rows and caller inputs.
 
 ## MSRV and dependencies
 
 - Edition 2021, no `rust-version` floor is raised by this work; the code uses
   only stable features available well below the 1.95 toolchain the CI uses
   and no C or system dependencies (fontconfig is read as XML, not linked).
-- `fontisan` is pinned to the published 0.1.7 crate (`Cargo.toml` /
+- `fontisan` is pinned to the published 0.1.8 crate (`Cargo.toml` /
   `Cargo.lock`); `fontisan-engine` remains an optional feature so the wasm
   and no-default-features builds carry the pure decision kernels alone.

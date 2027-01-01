@@ -88,3 +88,59 @@ fn reads_variable_axis_facts() {
     assert!(axis.min < axis.max);
     assert!(!axis.name.is_empty());
 }
+
+#[test]
+fn canonical_document_and_typed_accessors_agree() {
+    let Some(repo) = repo_available() else {
+        return;
+    };
+    let cases = [
+        (
+            repo.join("spec/examples/fonts/overpass-regular.otf"),
+            0usize,
+        ),
+        (repo.join("spec/examples/fonts/Lato-Heavy.ttf"), 0),
+        (repo.join("spec/examples/fonts/NotoSansOriya.ttc"), 1),
+        (
+            repo.join("spec/fixtures/fonts/MonaSansVF/MonaSansMonoVF[wght].ttf"),
+            0,
+        ),
+    ];
+    for (path, index) in cases {
+        let bytes = std::fs::read(&path).expect("read font");
+        let font = fontisan::sfnt::Font::load(&bytes, index, fontisan::sfnt::Options::default())
+            .expect("load font");
+        let facts = fontist::face_facts::read_face_facts(&bytes, index).expect("facts");
+        let traits = font.traits();
+        assert_eq!(facts.weight, Some(i32::from(traits.weight)), "{path:?}");
+        assert_eq!(facts.italic, Some(traits.italic), "{path:?}");
+        assert_eq!(
+            facts.codepoint_count,
+            Some(font.codepoint_count() as u32),
+            "{path:?}"
+        );
+        let doc = fontist::face_facts::canonical_face_facts(&bytes, index).expect("document");
+        assert_eq!(
+            doc["coverage"]["codepoints"].as_u64(),
+            Some(font.codepoint_count() as u64),
+            "{path:?}"
+        );
+        assert_eq!(
+            doc["traits"]["weight"].as_i64(),
+            Some(i64::from(traits.weight))
+        );
+        assert_eq!(doc["traits"]["italic"].as_bool(), Some(traits.italic));
+        if let Some(names) = doc["names"].as_object() {
+            assert_eq!(
+                names["family"].as_str(),
+                Some(
+                    facts
+                        .preferred_family_name
+                        .as_deref()
+                        .unwrap_or(&facts.family_name)
+                ),
+                "{path:?}"
+            );
+        }
+    }
+}
