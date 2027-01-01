@@ -107,6 +107,7 @@ fn located_entries(formula: &Formula) -> Vec<LocatedFont> {
                 variable_font,
                 variable_axes: style.variable_axes,
                 format: style.formats.into_iter().next(),
+                ..LocatedFont::default()
             }
         })
         .collect()

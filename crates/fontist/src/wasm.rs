@@ -69,6 +69,26 @@ pub mod op {
     pub const FORMAT_SPEC_INSTANCE_COORDINATES: u32 = 25;
     pub const CANONICAL_WEIGHTS: u32 = 26;
     pub const FORMULA_METADATA: u32 = 27;
+    // Discovery, generic families and the scoped resolution / fallback policy
+    // (fontist/fontist#706).
+    pub const FONT_DIRS: u32 = 28;
+    pub const GENERIC_FAMILY: u32 = 29;
+    pub const SCOPED_CANONICAL_FAMILY: u32 = 30;
+    pub const SCOPED_HAS_STYLE: u32 = 31;
+    pub const SCOPED_FACE: u32 = 32;
+    pub const SCOPED_EXACT_FACE: u32 = 33;
+    pub const SCOPED_TRAITS_OF: u32 = 34;
+    pub const SCOPED_LINKED_STYLE: u32 = 35;
+    pub const SCOPED_AXES: u32 = 36;
+    pub const SCOPED_SUBSTITUTE_FAMILY: u32 = 37;
+    pub const SCOPED_REPLACEMENT_FACE: u32 = 38;
+    pub const SCOPED_FALLBACK: u32 = 39;
+    pub const SCOPED_POSTSCRIPT_FACE: u32 = 40;
+    pub const SCOPED_FAMILIES: u32 = 41;
+    pub const SCOPED_FAMILY_INFOS: u32 = 42;
+    pub const SCOPED_STYLES: u32 = 43;
+    pub const METRIC_FAMILY_CANDIDATES: u32 = 44;
+    pub const SCOPED_HAS_FAMILY: u32 = 45;
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -164,6 +184,149 @@ struct PlanInstallRequest {
     requested_weights: Vec<i32>,
     #[serde(default)]
     present_weights: Vec<i32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct EnvInput {
+    os: Option<String>,
+    root: Option<String>,
+    home: Option<String>,
+    xdg_data_home: Option<String>,
+    xdg_data_dirs: Option<String>,
+    xdg_config_home: Option<String>,
+    fontconfig_file: Option<String>,
+    fontconfig_path: Option<String>,
+    flatpak: bool,
+    windir: Option<String>,
+    local_app_data: Option<String>,
+}
+
+impl EnvInput {
+    fn env(&self) -> Result<crate::env::FontEnv, String> {
+        let os = match &self.os {
+            Some(name) => crate::env::Os::from_name(name)
+                .ok_or_else(|| format!("unknown platform: {name}"))?,
+            None => crate::env::Os::current(),
+        };
+        let path = |value: &Option<String>| value.as_ref().map(std::path::PathBuf::from);
+        Ok(crate::env::FontEnv {
+            os,
+            root: path(&self.root).unwrap_or_else(|| std::path::PathBuf::from("/")),
+            home: path(&self.home),
+            xdg_data_home: path(&self.xdg_data_home),
+            xdg_data_dirs: self.xdg_data_dirs.as_ref().map(std::ffi::OsString::from),
+            xdg_config_home: path(&self.xdg_config_home),
+            fontconfig_file: path(&self.fontconfig_file),
+            fontconfig_path: self.fontconfig_path.as_ref().map(std::ffi::OsString::from),
+            flatpak: self.flatpak,
+            windir: path(&self.windir),
+            local_app_data: path(&self.local_app_data),
+        })
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct FontDirsOut {
+    font_dirs: Vec<String>,
+    office_dirs: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ScopedBase {
+    own: Vec<LocatedFont>,
+    faces: Vec<LocatedFont>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GenericFamilyRequest {
+    generic: String,
+    #[serde(default)]
+    os: Option<String>,
+    #[serde(default)]
+    service: Vec<String>,
+    #[serde(default)]
+    sans_service: Vec<String>,
+    #[serde(flatten)]
+    base: ScopedBase,
+}
+
+#[derive(Debug, Deserialize)]
+struct ScopedFamilyRequest {
+    family: String,
+    #[serde(default)]
+    style: Option<String>,
+    #[serde(flatten)]
+    base: ScopedBase,
+}
+
+#[derive(Debug, Deserialize)]
+struct ScopedLinkedStyleRequest {
+    family: String,
+    current: String,
+    #[serde(default)]
+    bold: Option<bool>,
+    #[serde(default)]
+    italic: Option<bool>,
+    #[serde(flatten)]
+    base: ScopedBase,
+}
+
+#[derive(Debug, Deserialize)]
+struct ScopedPostscriptRequest {
+    name: String,
+    #[serde(flatten)]
+    base: ScopedBase,
+}
+
+#[derive(Debug, Deserialize)]
+struct ScopedOnlyRequest {
+    #[serde(flatten)]
+    base: ScopedBase,
+}
+
+#[derive(Debug, Deserialize)]
+struct ScopedFallbackRequest {
+    c: String,
+    #[serde(default)]
+    exclude: Option<(String, Option<i64>)>,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    prefer_sans: Option<bool>,
+    #[serde(default)]
+    coverage: CoverageInput,
+    #[serde(flatten)]
+    base: ScopedBase,
+}
+
+/// Host-supplied per-face coverage ranges: `(path, collection_index,
+/// [[start, end], ...])`.
+type CoverageInput = Vec<(String, Option<i64>, Vec<(u32, u32)>)>;
+
+#[derive(Debug, Deserialize)]
+struct ScopedReplacementRequest {
+    family: String,
+    style: String,
+    characters: String,
+    #[serde(default)]
+    coverage: CoverageInput,
+    #[serde(flatten)]
+    base: ScopedBase,
+}
+
+#[derive(Debug, Deserialize)]
+struct FamilyCandidatesRequest {
+    family: String,
+}
+
+fn single_char(text: &str) -> Result<char, String> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Ok(c),
+        _ => Err(format!("expected one character, got {text:?}")),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -452,6 +615,143 @@ fn dispatch(op: u32, input: &[u8]) -> Result<Vec<u8>, String> {
                 FormulaInput::Document(formula) => formula,
             };
             encode(&formula.metadata())
+        }
+        op::FONT_DIRS => {
+            let input: EnvInput = parse(input)?;
+            let env = input.env()?;
+            let font_dirs = crate::env::font_dirs(&env)
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            let office_dirs = crate::env::office_font_dirs(&env)
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            encode(&FontDirsOut {
+                font_dirs,
+                office_dirs,
+            })
+        }
+        op::GENERIC_FAMILY => {
+            let request: GenericFamilyRequest = parse(input)?;
+            let generic = crate::generic::Generic::from_css_name(&request.generic)
+                .ok_or_else(|| format!("unknown generic family: {}", request.generic))?;
+            let os = match &request.os {
+                Some(name) => crate::env::Os::from_name(name)
+                    .ok_or_else(|| format!("unknown platform: {name}"))?,
+                None => crate::env::Os::current(),
+            };
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.generic_family(generic, os, &request.service, &request.sans_service))
+        }
+        op::SCOPED_CANONICAL_FAMILY => {
+            let request: ScopedFamilyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.canonical_family(&request.family))
+        }
+        op::SCOPED_HAS_STYLE => {
+            let request: ScopedFamilyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.has_style(
+                &request.family,
+                request.style.as_deref().unwrap_or("Regular"),
+            ))
+        }
+        op::SCOPED_FACE => {
+            let request: ScopedFamilyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.face(
+                &request.family,
+                request.style.as_deref().unwrap_or("Regular"),
+            ))
+        }
+        op::SCOPED_EXACT_FACE => {
+            let request: ScopedFamilyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.exact_face(
+                &request.family,
+                request.style.as_deref().unwrap_or("Regular"),
+            ))
+        }
+        op::SCOPED_TRAITS_OF => {
+            let request: ScopedFamilyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.traits_of(
+                &request.family,
+                request.style.as_deref().unwrap_or("Regular"),
+            ))
+        }
+        op::SCOPED_LINKED_STYLE => {
+            let request: ScopedLinkedStyleRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.linked_style(
+                &request.family,
+                &request.current,
+                request.bold,
+                request.italic,
+            ))
+        }
+        op::SCOPED_AXES => {
+            let request: ScopedFamilyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.axes(
+                &request.family,
+                request.style.as_deref().unwrap_or("Regular"),
+            ))
+        }
+        op::SCOPED_SUBSTITUTE_FAMILY => {
+            let request: ScopedFamilyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.substitute_family(&request.family))
+        }
+        op::SCOPED_REPLACEMENT_FACE => {
+            let request: ScopedReplacementRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            let coverage = crate::scoped::RangeCoverage::new(request.coverage);
+            let characters: Vec<char> = request.characters.chars().collect();
+            encode(&scope.replacement_face(&request.family, &request.style, &characters, &coverage))
+        }
+        op::SCOPED_FALLBACK => {
+            let request: ScopedFallbackRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            let coverage = crate::scoped::RangeCoverage::new(request.coverage);
+            let c = single_char(&request.c)?;
+            encode(&scope.fallback_for(
+                c,
+                request.exclude.as_ref(),
+                request.language.as_deref(),
+                request.prefer_sans,
+                &coverage,
+            ))
+        }
+        op::SCOPED_POSTSCRIPT_FACE => {
+            let request: ScopedPostscriptRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.postscript_face(&request.name))
+        }
+        op::SCOPED_FAMILIES => {
+            let request: ScopedOnlyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.families())
+        }
+        op::SCOPED_FAMILY_INFOS => {
+            let request: ScopedOnlyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.family_infos())
+        }
+        op::SCOPED_STYLES => {
+            let request: ScopedFamilyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.styles(&request.family))
+        }
+        op::SCOPED_HAS_FAMILY => {
+            let request: ScopedFamilyRequest = parse(input)?;
+            let scope = crate::scoped::ScopedFonts::new(&request.base.own, &request.base.faces);
+            encode(&scope.has_family(&request.family))
+        }
+        op::METRIC_FAMILY_CANDIDATES => {
+            let request: FamilyCandidatesRequest = parse(input)?;
+            encode(&crate::metric::metric_family_candidates(&request.family))
         }
         other => Err(format!("unknown kernel op {other}")),
     }

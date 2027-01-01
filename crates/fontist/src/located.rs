@@ -20,8 +20,157 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+/// A face's font format, as font menus show it (DesignCraft `kind.rs`
+/// `FontFormat`; pure per-face fact owned by fontisan-rs and stored on the
+/// index entry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FaceKind {
+    #[serde(rename = "truetype")]
+    TrueType,
+    #[serde(rename = "opentype")]
+    OpenType,
+    #[serde(rename = "variable")]
+    Variable,
+    #[serde(rename = "color")]
+    Color,
+}
+
+impl FaceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TrueType => "truetype",
+            Self::OpenType => "opentype",
+            Self::Variable => "variable",
+            Self::Color => "color",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "truetype" | "ttf" => Some(Self::TrueType),
+            "opentype" | "otf" => Some(Self::OpenType),
+            "variable" | "vf" => Some(Self::Variable),
+            "color" | "colour" => Some(Self::Color),
+            _ => None,
+        }
+    }
+}
+
+/// A face's classification (DesignCraft `kind.rs` `FontClass`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FontClass {
+    #[serde(rename = "serif")]
+    Serif,
+    #[serde(rename = "slab-serif")]
+    SlabSerif,
+    #[serde(rename = "sans-serif")]
+    SansSerif,
+    #[serde(rename = "script")]
+    Script,
+    #[serde(rename = "monospaced")]
+    Monospaced,
+    #[serde(rename = "decorative")]
+    Decorative,
+    #[serde(rename = "symbol")]
+    Symbol,
+    #[serde(rename = "other")]
+    Other,
+}
+
+impl FontClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Serif => "serif",
+            Self::SlabSerif => "slab-serif",
+            Self::SansSerif => "sans-serif",
+            Self::Script => "script",
+            Self::Monospaced => "monospaced",
+            Self::Decorative => "decorative",
+            Self::Symbol => "symbol",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "serif" => Some(Self::Serif),
+            "slab-serif" | "slab serif" | "slabserif" => Some(Self::SlabSerif),
+            "sans-serif" | "sans serif" | "sansserif" => Some(Self::SansSerif),
+            "script" => Some(Self::Script),
+            "monospaced" | "monospace" => Some(Self::Monospaced),
+            "decorative" => Some(Self::Decorative),
+            "symbol" => Some(Self::Symbol),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
+}
+
+/// The font menu group a family belongs to (DesignCraft `group.rs`
+/// `FontGroup`), in menu order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum FontGroup {
+    #[serde(rename = "western")]
+    Western,
+    #[serde(rename = "japanese")]
+    Japanese,
+    #[serde(rename = "chinese-simplified")]
+    ChineseSimplified,
+    #[serde(rename = "chinese-traditional")]
+    ChineseTraditional,
+    #[serde(rename = "korean")]
+    Korean,
+}
+
+impl FontGroup {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Western => "western",
+            Self::Japanese => "japanese",
+            Self::ChineseSimplified => "chinese-simplified",
+            Self::ChineseTraditional => "chinese-traditional",
+            Self::Korean => "korean",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "western" => Some(Self::Western),
+            "japanese" => Some(Self::Japanese),
+            "chinese-simplified" | "chinese_simplified" => Some(Self::ChineseSimplified),
+            "chinese-traditional" | "chinese_traditional" => Some(Self::ChineseTraditional),
+            "korean" => Some(Self::Korean),
+            _ => None,
+        }
+    }
+}
+
+/// One variable-font axis: tag, its name, and the min/default/max values
+/// (DesignCraft `axes`: `(tag, name, min, default, max)`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AxisFact {
+    pub tag: String,
+    pub name: String,
+    pub min: f32,
+    pub default: f32,
+    pub max: f32,
+}
+
+impl Default for AxisFact {
+    fn default() -> Self {
+        Self {
+            tag: String::new(),
+            name: String::new(),
+            min: 0.0,
+            default: 0.0,
+            max: 0.0,
+        }
+    }
+}
+
 /// One installed face, mirroring `Fontist::SystemIndexFont`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocatedFont {
     pub path: String,
@@ -39,6 +188,81 @@ pub struct LocatedFont {
     pub variable_font: bool,
     pub variable_axes: Vec<String>,
     pub format: Option<String>,
+    // --- optional face traits (index format v5; added for fontist/fontist#706)
+    // Every field is optional and skipped when unset so the index-v1 wire
+    // shapes the older kernel operations exchanged stay byte-identical.
+    /// WWS family name (name ID 21).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wws_family_name: Option<String>,
+    /// WWS subfamily name (name ID 22).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wws_subfamily_name: Option<String>,
+    /// Other family names the face is known by (localized / legacy names).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub family_aliases: Vec<String>,
+    /// Other style names the face is known by (localized subfamily names).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub style_aliases: Vec<String>,
+    /// PostScript name (name ID 6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub postscript_name: Option<String>,
+    /// Font format as the font menus show it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<FaceKind>,
+    /// Font classification.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_class: Option<FontClass>,
+    /// Font menu group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<FontGroup>,
+    /// The family's own name in its group's language, when it differs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_name: Option<String>,
+    /// Style trait: CSS/OS/2 weight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<i32>,
+    /// Style trait: italic/oblique slant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    /// Variable-font axis facts (min/default/max and name), when known.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub axis_facts: Vec<AxisFact>,
+}
+
+impl LocatedFont {
+    /// The face's typographic family: `preferred_family_name` (name ID 16)
+    /// when present, otherwise `family_name` (name ID 1).
+    pub fn typographic_family(&self) -> &str {
+        self.preferred_family_name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&self.family_name)
+    }
+
+    /// The face's typographic style: `preferred_subfamily_name` (name ID 17)
+    /// when present, otherwise the `type` subfamily.
+    pub fn typographic_style(&self) -> &str {
+        self.preferred_subfamily_name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&self.style_type)
+    }
+
+    /// The face's WWS names (`(family, style)`), when it has a WWS family.
+    pub fn wws(&self) -> Option<(&str, &str)> {
+        let family = self.wws_family_name.as_deref().filter(|s| !s.is_empty())?;
+        let style = self
+            .wws_subfamily_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Regular");
+        Some((family, style))
+    }
+
+    /// Identity of the face: its file path and collection position.
+    pub fn face_id(&self) -> (String, Option<i64>) {
+        (self.path.clone(), self.collection_index)
+    }
 }
 
 /// Ruby `String#casecmp?` for the names the lookups compare: equality
@@ -180,7 +404,12 @@ mod tests {
         let plain = entry("Work Sans", "Bold", Some("Work Sans"), Some("Bold"));
         assert_eq!(style_label(&plain), "Bold");
 
-        let folded = entry("Work Sans SemiBold", "Regular", Some("Work Sans"), Some("SemiBold"));
+        let folded = entry(
+            "Work Sans SemiBold",
+            "Regular",
+            Some("Work Sans"),
+            Some("SemiBold"),
+        );
         assert_eq!(style_label(&folded), "SemiBold");
     }
 
@@ -188,7 +417,12 @@ mod tests {
     fn the_three_lookups_join_named_instances_and_sibling_families() {
         let located = vec![
             entry("Source Sans 3", "Regular", None, None),
-            entry("Source Sans 3 SemiBold", "Regular", Some("Source Sans 3"), Some("SemiBold")),
+            entry(
+                "Source Sans 3 SemiBold",
+                "Regular",
+                Some("Source Sans 3"),
+                Some("SemiBold"),
+            ),
             entry("Noto Sans Condensed Light", "Regular", None, None),
             entry("Other Family", "Regular", None, None),
         ];

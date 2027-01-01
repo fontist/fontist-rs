@@ -1,0 +1,90 @@
+#![cfg(feature = "fontisan-engine")]
+//! Face facts read through the fontisan-rs bridge over the fontist gem's
+//! example fonts (gated on `FONTIST_REPO`, like `weights_ruby_parity.rs`).
+//!
+//! These pin the bridge's reads of the published `fontisan` crate: names
+//! (typographic/preferred, WWS where present, PostScript), weight/italic,
+//! kind, file format and fvar axis facts, per collection face.
+
+use fontist::face_facts::read_located;
+use fontist::located::FaceKind;
+use std::path::PathBuf;
+
+fn repo_available() -> Option<PathBuf> {
+    let repo = PathBuf::from(std::env::var_os("FONTIST_REPO")?);
+    repo.join("spec/examples/fonts").is_dir().then_some(repo)
+}
+
+#[test]
+fn reads_otf_facts_from_overpass_regular() {
+    let Some(repo) = repo_available() else {
+        eprintln!("skipping face facts test: set FONTIST_REPO to the fontist gem checkout");
+        return;
+    };
+    let path = repo.join("spec/examples/fonts/overpass-regular.otf");
+    let face = read_located(&path, None).expect("Overpass Regular reads");
+    assert_eq!(face.family_name, "Overpass");
+    assert_eq!(face.typographic_family(), "Overpass");
+    assert_eq!(face.postscript_name.as_deref(), Some("Overpass-Regular"));
+    assert_eq!(face.kind, Some(FaceKind::OpenType));
+    assert_eq!(face.weight, Some(400));
+    assert_eq!(face.italic, Some(false));
+    assert_eq!(face.format.as_deref(), Some("otf"));
+    assert!(face.font_class.is_some());
+}
+
+#[test]
+fn reads_ttf_weight_and_class_from_lato_heavy() {
+    let Some(repo) = repo_available() else {
+        return;
+    };
+    let path = repo.join("spec/examples/fonts/Lato-Heavy.ttf");
+    let face = read_located(&path, None).expect("Lato Heavy reads");
+    assert_eq!(face.typographic_family(), "Lato");
+    assert_eq!(face.typographic_style(), "Heavy");
+    assert_eq!(face.weight, Some(800));
+    assert_eq!(face.kind, Some(FaceKind::TrueType));
+    assert_eq!(face.postscript_name.as_deref(), Some("Lato-Heavy"));
+    assert!(!face
+        .family_aliases
+        .iter()
+        .any(|alias| alias == &face.typographic_family().to_string()));
+}
+
+#[test]
+fn reads_collection_faces_individually() {
+    let Some(repo) = repo_available() else {
+        return;
+    };
+    let path = repo.join("spec/examples/fonts/NotoSansOriya.ttc");
+    let regular = read_located(&path, Some(0)).expect("collection face 0 reads");
+    let bold = read_located(&path, Some(1)).expect("collection face 1 reads");
+    assert_eq!(regular.collection_index, Some(0));
+    assert_eq!(bold.collection_index, Some(1));
+    assert_eq!(regular.family_name, bold.family_name);
+    assert_ne!(regular.typographic_style(), bold.typographic_style());
+    assert_ne!(regular.postscript_name, bold.postscript_name);
+    assert_eq!(regular.weight, Some(400));
+    assert_eq!(bold.weight, Some(700));
+}
+
+#[test]
+fn reads_variable_axis_facts() {
+    let Some(repo) = repo_available() else {
+        return;
+    };
+    let path = repo.join("spec/fixtures/fonts/MonaSansVF/MonaSansMonoVF[wght].ttf");
+    let face = read_located(&path, None).expect("Mona Sans Mono VF reads");
+    assert!(face.variable_font);
+    assert_eq!(face.kind, Some(FaceKind::Variable));
+    assert_eq!(face.variable_axes, vec!["wght".to_string()]);
+    let axis = face
+        .axis_facts
+        .iter()
+        .find(|axis| axis.tag == "wght")
+        .expect("wght axis");
+    assert!(axis.min <= axis.default);
+    assert!(axis.default <= axis.max);
+    assert!(axis.min < axis.max);
+    assert!(!axis.name.is_empty());
+}

@@ -50,11 +50,35 @@ The kernel the language faces consume:
   `fontist_kernel_free`, `fontist_kernel_call`,
   `fontist_kernel_result_ptr`, `fontist_kernel_result_len`) exporting the
   weight, manifest locate, install plan, CSS face, format spec and formula
-  metadata (`FORMULA_METADATA`, op 27) ops
+  metadata (`FORMULA_METADATA`, op 27) ops, plus the discovery, generic
+  family and scoped resolution/fallback ops (ops 28-45)
+- `env` / `fontconfig` — platform font-folder discovery from a `FontEnv`
+  value (macOS Apple font assets, Windows, XDG, Flatpak, Haiku, fontconfig
+  `<dir>`/`<remap-dir>`/`<include>` reader) and Office font folders. No
+  process state: every path is derived from the passed environment
+- `generic` — CSS generic family lists (`sans-serif`, `serif`, `monospace`,
+  `system-ui`) per platform and service, resolved through a catalog lookup
+- `metric` — metric-compatible candidates and the DesignCraft substitute
+  family table
+- `fallback` — CJK/Korean/Malayalam fallback chains and `sans_by_name`
+- `scoped` — the scoped view (`ScopedFonts`): `own` document-local faces over
+  the shared catalog (`faces`, fontist → user → system order),
+  `canonical_family`, `has_family`, `has_style`, `face` (resolution with
+  substitution/fallback flags), `exact_face`, `traits_of`, `linked_style`,
+  `axes`, `substitute_family`, `replacement_face`, `fallback_for`,
+  `postscript_face`, `families`, `family_infos`, `styles` and
+  `generic_family` (fontist/fontist#706)
+- `face_facts` — the interim bridge from `fontisan` 0.1.7's public sfnt model
+  to the index face traits (names incl. WWS/localized aliases, PostScript
+  name, weight/italic, kind/class/group, fvar axis facts) and `LocatedFont`
+  rows; see `docs/face-facts.md` for the split with fontisan-rs#81 and the
+  APIs it needs
 
 ## Features
 
-- `fontisan-engine` (default) — OS/2 weight reading through `fontisan-rs`.
+- `fontisan-engine` (default) — OS/2 weight reading and the interim face-fact
+  bridge through `fontisan-rs` (pinned to the latest published crate,
+  `fontisan` 0.1.7).
 - `wasm` — the wasm32 C-ABI surface. Build the artifact for the TypeScript
   port without the font engine; the host reads each face's OS/2 weight and
   supplies the `(path, collection_index, weight)` rows to the kernel:
@@ -78,9 +102,18 @@ The kernel the language faces consume:
 - `tests/index_corpus_parity.rs`, `tests/styles_corpus_parity.rs` and
   `tests/weights_ruby_parity.rs` are gated on `FONTIST_REPO` and compare
   directly against the Ruby gem.
+- The scoped resolution/fallback policy and discovery tables are pinned to
+  the Ruby reference tier by the Ruby gem's product-kernel conformance
+  goldens (`spec/fixtures/conformance/goldens.json`), which every tier
+  (ruby, native magnus, ffi cdylib) must reproduce; the Rust unit tests
+  cover the same policy cases directly.
 
 ## Conventions
 
 - Semantics mirror the Ruby gem module-for-module; divergence is a bug.
 - No font-binary parsing here — that is `fontisan-rs`'s job; this crate
-  consumes its documents.
+  consumes its documents (`face_facts` reads `fontisan`'s parsed sfnt tables
+  as an interim bridge until fontisan-rs#81 exposes a face-fact API).
+- Font discovery, the catalog/index, scoped views, resolution and fallback
+  policy are Fontist's; pure per-face facts (names, kinds, metrics,
+  vertical metrics, features, shaping) are fontisan-rs's.
