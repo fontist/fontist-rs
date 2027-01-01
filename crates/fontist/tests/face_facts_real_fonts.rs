@@ -4,7 +4,8 @@
 //!
 //! These pin the bridge's reads of the published `fontisan` crate: names
 //! (typographic/preferred, WWS where present, PostScript), weight/italic,
-//! kind, file format and fvar axis facts, per collection face.
+//! kind, file format, fvar axis facts and best-Unicode-cmap coverage count
+//! and ranges, per collection face.
 
 use fontist::face_facts::read_located;
 use fontist::located::FaceKind;
@@ -125,6 +126,46 @@ fn canonical_document_and_typed_accessors_agree() {
             Some(font.codepoint_count() as u64),
             "{path:?}"
         );
+        let full_ranges = font.coverage_ranges();
+        let typed_ranges: Vec<(u32, u32)> = full_ranges
+            .iter()
+            .copied()
+            .take(fontisan::sfnt::facts::MAX_COVERAGE_RANGES)
+            .collect();
+        assert!(!typed_ranges.is_empty(), "{path:?}");
+        assert!(
+            typed_ranges.iter().all(|(start, end)| start <= end),
+            "{path:?}"
+        );
+        let doc_ranges: Vec<(u32, u32)> = doc["coverage"]["ranges"]
+            .as_array()
+            .expect("coverage ranges")
+            .iter()
+            .map(|range| {
+                (
+                    range[0].as_u64().expect("range start") as u32,
+                    range[1].as_u64().expect("range end") as u32,
+                )
+            })
+            .collect();
+        assert_eq!(doc_ranges, typed_ranges, "{path:?}");
+        assert_eq!(facts.coverage_ranges, typed_ranges, "{path:?}");
+        let truncated = doc["coverage"]["ranges_truncated"]
+            .as_bool()
+            .unwrap_or(false);
+        assert_eq!(
+            truncated,
+            full_ranges.len() > fontisan::sfnt::facts::MAX_COVERAGE_RANGES,
+            "{path:?}"
+        );
+        assert_eq!(facts.coverage_ranges_truncated, truncated, "{path:?}");
+        if !truncated {
+            let covered: u64 = typed_ranges
+                .iter()
+                .map(|&(start, end)| u64::from(end) - u64::from(start) + 1)
+                .sum();
+            assert_eq!(covered, font.codepoint_count() as u64, "{path:?}");
+        }
         assert_eq!(
             doc["traits"]["weight"].as_i64(),
             Some(i64::from(traits.weight))
