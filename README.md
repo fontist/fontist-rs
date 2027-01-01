@@ -5,7 +5,7 @@ The kernel the language faces consume:
 
 - [`fontist/fontist`](https://github.com/fontist/fontist) (Ruby) through magnus — the `:native` product tier
 - [`fontist/fontist-py`](https://github.com/fontist/fontist-py) (Python) through pyo3
-- [`fontist/fontist-ts`](https://github.com/fontist/fontist-ts) (TypeScript/WASM) through wasm-bindgen
+- [`fontist/fontist-ts`](https://github.com/fontist/fontist-ts) (TypeScript/WASM) through the wasm32 C-ABI surface (`wasm` feature)
 
 ## Modules
 
@@ -32,6 +32,23 @@ The kernel the language faces consume:
 - `plan` — install planning for a weights request: named-instance and
   sibling weight-family selection and variable instancing requests
   (fontist/fontist#591, #607)
+- `wasm` (feature `wasm`) — the JSON-in/JSON-out C-ABI surface over
+  linear memory (`fontist_kernel_abi_version`, `fontist_kernel_alloc`,
+  `fontist_kernel_free`, `fontist_kernel_call`,
+  `fontist_kernel_result_ptr`, `fontist_kernel_result_len`) exporting the
+  weight, manifest locate, install plan, CSS face and format spec ops
+
+## Features
+
+- `fontisan-engine` (default) — OS/2 weight reading through `fontisan-rs`.
+- `wasm` — the wasm32 C-ABI surface. Build the artifact for the TypeScript
+  port without the font engine; the host reads each face's OS/2 weight and
+  supplies the `(path, collection_index, weight)` rows to the kernel:
+
+  ```sh
+  cargo build --release --target wasm32-unknown-unknown \
+    -p fontist --no-default-features --features wasm
+  ```
 
 ## Conformance
 

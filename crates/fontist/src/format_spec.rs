@@ -11,9 +11,12 @@
 //! `variable_axes` also request a variable file, and `all_variants` keeps
 //! every file.
 
+use serde::{Deserialize, Serialize};
+
 /// `variable_axes` input as the Ruby API accepts it: a list or a
 /// comma-separated string (`FormatSpec.parse_variable_axes`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
 pub enum VariableAxesInput {
     List(Vec<String>),
     Text(String),
@@ -46,7 +49,8 @@ impl From<&str> for VariableAxesInput {
 /// The option bag `FormatSpec.from_options` accepts. The flag fields map
 /// to the Ruby options hash: `variable` is `:variable`, `static_only` is
 /// `:static`, `both` is `:both`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FormatSpecOptions {
     pub format: Option<String>,
     pub variable_axes: Option<VariableAxesInput>,
@@ -69,7 +73,8 @@ pub struct FormatSpecOptions {
 }
 
 /// One spec's format constraints, mirroring `Fontist::FormatSpec`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FormatSpec {
     pub format: Option<String>,
     pub variable_axes: Option<Vec<String>>,
@@ -111,6 +116,20 @@ impl Default for FormatSpec {
             fallback_to_original: false,
         }
     }
+}
+
+/// The derived predicates of one spec, mirroring the Ruby predicates of
+/// `Fontist::FormatSpec` (`has_constraints?`, `variable_requested?`,
+/// `static_requested?`, `subset_requested?`, `instance_requested?`,
+/// `specific_collection_index?`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormatSpecFlags {
+    pub has_constraints: bool,
+    pub variable_requested: bool,
+    pub static_requested: bool,
+    pub subset_requested: bool,
+    pub instance_requested: bool,
+    pub specific_collection_index: bool,
 }
 
 impl FormatSpec {
@@ -159,7 +178,12 @@ impl FormatSpec {
                 while parts.last() == Some(&"") {
                     parts.pop();
                 }
-                Some(parts.into_iter().map(|part| part.trim().to_string()).collect())
+                Some(
+                    parts
+                        .into_iter()
+                        .map(|part| part.trim().to_string())
+                        .collect(),
+                )
             }
         }
     }
@@ -194,7 +218,9 @@ impl FormatSpec {
     pub fn needs_transcode(&self, available_formats: &[String]) -> bool {
         match &self.format {
             None => false,
-            Some(format) => !available_formats.iter().any(|available| available == format),
+            Some(format) => !available_formats
+                .iter()
+                .any(|available| available == format),
         }
     }
 
@@ -211,12 +237,7 @@ impl FormatSpec {
 
     /// Whether a static instance of a variable font was requested.
     pub fn instance_requested(&self) -> bool {
-        !self
-            .instance
-            .as_deref()
-            .unwrap_or("")
-            .trim()
-            .is_empty()
+        !self.instance.as_deref().unwrap_or("").trim().is_empty()
     }
 
     /// Whether a specific collection index was requested.
@@ -228,6 +249,18 @@ impl FormatSpec {
     /// (Ruby's `FontOperations::Instance.parse`).
     pub fn instance_coordinates(&self) -> Result<Vec<(String, f64)>, String> {
         parse_instance_coordinates(self.instance.as_deref().unwrap_or(""))
+    }
+
+    /// The derived predicates over this spec.
+    pub fn flags(&self) -> FormatSpecFlags {
+        FormatSpecFlags {
+            has_constraints: self.has_constraints(),
+            variable_requested: self.variable_requested(),
+            static_requested: self.static_requested(),
+            subset_requested: self.subset_requested(),
+            instance_requested: self.instance_requested(),
+            specific_collection_index: self.specific_collection_index(),
+        }
     }
 }
 
@@ -357,7 +390,10 @@ mod tests {
             FormatSpec::parse_variable_axes(Some(vec!["wght".into()].into())),
             Some(vec!["wght".into()])
         );
-        assert_eq!(FormatSpec::parse_variable_axes(Some("".into())), Some(vec![]));
+        assert_eq!(
+            FormatSpec::parse_variable_axes(Some("".into())),
+            Some(vec![])
+        );
         assert_eq!(
             FormatSpec::parse_variable_axes(Some("wght,".into())),
             Some(vec!["wght".into()])

@@ -1,9 +1,10 @@
 //! Rust core for Fontist: formulas, manifests, weights, install planning.
 //!
 //! The kernel the language faces consume: fontist-ruby through magnus,
-//! fontist-py through pyo3, fontist-ts/wasm through wasm-bindgen. The
-//! semantics mirror the Ruby gem (`fontist/fontist`) module for module;
-//! corpus-driven conformance tests keep the faces honest.
+//! fontist-py through pyo3, fontist-ts through the wasm32 C-ABI surface
+//! (`wasm` feature, `src/wasm.rs`). The semantics mirror the Ruby gem
+//! (`fontist/fontist`) module for module; corpus-driven conformance tests
+//! keep the faces honest.
 
 pub mod format_spec;
 pub mod formulas;
@@ -14,7 +15,10 @@ pub mod plan;
 pub mod styles;
 pub mod weights;
 
-#[cfg(test)]
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
+#[cfg(all(test, feature = "fontisan-engine"))]
 mod test_support;
 
 /// Version of this crate.

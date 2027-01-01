@@ -101,6 +101,10 @@ pub fn pure_weight_name(suffix: &str) -> bool {
 /// OS/2. `font_index` selects the face inside a font collection
 /// (`.ttc`/`.otc`); without it the first face is read, as Ruby's
 /// `font_index || 0` does (metanorma/metanorma-pdfa#134).
+///
+/// Built without the `fontisan-engine` feature (the wasm target) the host
+/// reads the files and supplies the per-face weights to [`weights_for_with`].
+#[cfg(feature = "fontisan-engine")]
 pub fn file_weight(path: &str, font_index: Option<usize>) -> Option<i32> {
     if path.is_empty() {
         return None;
@@ -117,6 +121,13 @@ pub fn file_weight(path: &str, font_index: Option<usize>) -> Option<i32> {
     .ok()?;
     let os2 = font.os2().ok()??;
     Some(i32::from(os2.us_weight_class))
+}
+
+/// Without the font engine no file is readable: the host supplies the OS/2
+/// weights through [`weights_for_with`] / the wasm surface.
+#[cfg(not(feature = "fontisan-engine"))]
+pub fn file_weight(_path: &str, _font_index: Option<usize>) -> Option<i32> {
+    None
 }
 
 /// [`file_weight`] for a [`LocatedFont`]: a collection face reads its own
@@ -170,11 +181,27 @@ pub fn weights_for(
     located: &[LocatedFont],
     declared: Option<&DeclaredWeights>,
 ) -> Vec<WeightCut> {
+    weights_for_with(family, located, declared, located_file_weight)
+}
+
+/// [`weights_for`] with the per-face OS/2 weights supplied by the caller
+/// instead of read from disk — the wasm32 and other host-driven surfaces
+/// pass the weights their own font reader established. `file_weight` is
+/// consulted once per `(path, collection_index)`.
+pub fn weights_for_with<F>(
+    family: &str,
+    located: &[LocatedFont],
+    declared: Option<&DeclaredWeights>,
+    file_weight: F,
+) -> Vec<WeightCut>
+where
+    F: Fn(&LocatedFont) -> Option<i32>,
+{
     let entries = located::entries_for_family(located, family, None);
     let mut cache: HashMap<(String, Option<i64>), Option<i32>> = HashMap::new();
     let mut cuts = Vec::new();
     for entry in entries.iter().filter(|entry| !entry.variable_font) {
-        let Some(weight) = entry_weight(entry, declared, &mut cache) else {
+        let Some(weight) = entry_weight(entry, declared, &file_weight, &mut cache) else {
             continue;
         };
         cuts.push(WeightCut {
@@ -187,20 +214,23 @@ pub fn weights_for(
     cuts
 }
 
-fn entry_weight(
+fn entry_weight<F>(
     entry: &LocatedFont,
     declared: Option<&DeclaredWeights>,
+    file_weight: &F,
     cache: &mut HashMap<(String, Option<i64>), Option<i32>>,
-) -> Option<i32> {
+) -> Option<i32>
+where
+    F: Fn(&LocatedFont) -> Option<i32>,
+{
     let file_weight = *cache
         .entry((entry.path.clone(), entry.collection_index))
-        .or_insert_with(|| located_file_weight(entry));
+        .or_insert_with(|| file_weight(entry));
     if weight_folded_into_family(entry) {
         file_weight.or_else(|| canonical_for(&style_label(entry)))
     } else {
-        let declared_weight = declared.and_then(|declared| {
-            declared.for_style(&entry.family_name, Some(&entry.style_type))
-        });
+        let declared_weight = declared
+            .and_then(|declared| declared.for_style(&entry.family_name, Some(&entry.style_type)));
         resolve(&entry.style_type, declared_weight, file_weight)
     }
 }
@@ -208,6 +238,7 @@ fn entry_weight(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "fontisan-engine")]
     use crate::test_support::{sfnt_with_weight, ttc_with_weights, write_temp_font};
 
     #[test]
@@ -253,6 +284,7 @@ mod tests {
         assert_eq!(resolve("Book", None, None), None);
     }
 
+    #[cfg(feature = "fontisan-engine")]
     #[test]
     fn reads_os2_weight_from_a_real_font_and_collection_faces() {
         let regular = write_temp_font("regular", &sfnt_with_weight(400));
@@ -272,6 +304,7 @@ mod tests {
         assert_eq!(file_weight(&collection_path, Some(2)), None);
     }
 
+    #[cfg(feature = "fontisan-engine")]
     #[test]
     fn weights_for_reports_declared_overrides_and_skips_variable_files() {
         let regular = write_temp_font("regular", &sfnt_with_weight(400));
@@ -293,11 +326,8 @@ mod tests {
                 ..LocatedFont::default()
             },
         ];
-        let declared = DeclaredWeights::new(vec![(
-            "Work Sans".to_string(),
-            "Regular".to_string(),
-            450,
-        )]);
+        let declared =
+            DeclaredWeights::new(vec![("Work Sans".to_string(), "Regular".to_string(), 450)]);
 
         let cuts = weights_for("Work Sans", &located, Some(&declared));
         assert_eq!(cuts.len(), 1);
@@ -309,6 +339,7 @@ mod tests {
         assert_eq!(cuts[0].weight, 400);
     }
 
+    #[cfg(feature = "fontisan-engine")]
     #[test]
     fn weights_for_reads_collection_faces_and_folded_labels() {
         let collection = write_temp_font("collection", &ttc_with_weights(&[400, 700]));
@@ -343,7 +374,10 @@ mod tests {
 
         let oriya = weights_for("Noto Sans Oriya", &located, None);
         assert_eq!(
-            oriya.iter().map(|c| (c.style.as_str(), c.weight)).collect::<Vec<_>>(),
+            oriya
+                .iter()
+                .map(|c| (c.style.as_str(), c.weight))
+                .collect::<Vec<_>>(),
             vec![("Regular", 400), ("Bold", 700)]
         );
 
@@ -386,7 +420,10 @@ mod tests {
 
         let source = weights_for("Source Sans 3", &located, None);
         assert_eq!(
-            source.iter().map(|c| (c.style.as_str(), c.weight)).collect::<Vec<_>>(),
+            source
+                .iter()
+                .map(|c| (c.style.as_str(), c.weight))
+                .collect::<Vec<_>>(),
             vec![("Regular", 400), ("SemiBold", 600)]
         );
 

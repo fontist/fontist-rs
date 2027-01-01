@@ -6,11 +6,23 @@ license.workspace = true
 repository.workspace = true
 description = "Rust core for Fontist: formulas, manifests, weights"
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = ["fontisan-engine"]
+# OS/2 weight reading through fontisan-rs (native tiers). Without it the
+# crate carries the pure decision kernels and the wasm32 C-ABI surface; the
+# host supplies the per-face OS/2 weights it read from the files.
+fontisan-engine = ["dep:fontisan"]
+# The wasm32 C-ABI surface (`src/wasm.rs`) exporting the kernel ops.
+wasm = []
+
 [dependencies]
 serde = { workspace = true }
 serde_yaml = { workspace = true }
 serde_json = { workspace = true }
-fontisan = { workspace = true }
+fontisan = { workspace = true, optional = true }
 
 [dev-dependencies]
 sha2 = "0.10"
