@@ -6,6 +6,8 @@
 //! (`fontist/fontist`) module for module; corpus-driven conformance tests
 //! keep the faces honest.
 
+pub mod catalog;
+pub mod coverage;
 pub mod env;
 pub mod face_facts;
 pub mod fallback;
@@ -19,6 +21,7 @@ pub mod manifest;
 pub mod metadata;
 pub mod metric;
 pub mod plan;
+pub mod platform;
 pub mod scoped;
 pub mod styles;
 pub mod weights;

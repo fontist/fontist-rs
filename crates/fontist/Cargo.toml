@@ -17,12 +17,29 @@ default = ["fontisan-engine"]
 fontisan-engine = ["dep:fontisan"]
 # The wasm32 C-ABI surface (`src/wasm.rs`) exporting the kernel ops.
 wasm = []
+# Optional platform font-listing sources (opt-in; folder discovery stays the
+# default). Each feature only builds a dependency on its own platform, so
+# other targets pull in neither binding.
+platform-macos = ["dep:objc2-core-text", "dep:objc2-core-foundation"]
+platform-windows = ["dep:windows", "dep:windows-registry"]
 
 [dependencies]
 serde = { workspace = true }
 serde_yaml = { workspace = true }
 serde_json = { workspace = true }
 fontisan = { workspace = true, optional = true }
+
+# Pure-Rust, target-gated bindings for optional platform font listing. No C
+# build scripts and no compiled C. `objc2-core-text` 0.3 and the `windows`
+# crates 0.101 have MSRVs of 1.71 and 1.85 respectively, within this crate's
+# 1.85 floor.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-text = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CTFontCollection", "CTFontDescriptor", "CTFontManager"] }
+objc2-core-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CFArray", "CFDictionary", "CFString", "CFURL"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", optional = true, features = ["Win32_Foundation", "Win32_Graphics_DirectWrite", "Win32_Graphics_Gdi"] }
+windows-registry = { version = "0.101", optional = true }
 
 [dev-dependencies]
 sha2 = "0.10"

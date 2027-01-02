@@ -23,6 +23,15 @@ jobs:
       - run: cargo test -p fontist --no-default-features --features wasm
       - run: cargo clippy --workspace -- -D warnings
       - run: cargo clippy -p fontist --no-default-features --features wasm --all-targets -- -D warnings
+      # Optional platform font-listing sources: exercised on their target only.
+      - if: runner.os == 'macOS'
+        run: cargo test -p fontist --features platform-macos
+      - if: runner.os == 'macOS'
+        run: cargo clippy -p fontist --features platform-macos --all-targets -- -D warnings
+      - if: runner.os == 'Windows'
+        run: cargo test -p fontist --features platform-windows
+      - if: runner.os == 'Windows'
+        run: cargo clippy -p fontist --features platform-windows --all-targets -- -D warnings
 
   wasm:
     runs-on: ubuntu-latest

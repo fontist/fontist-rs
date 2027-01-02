@@ -128,7 +128,7 @@ name-language and code-page groups) is gone — kind, class and group are
 fontisan-rs facts.
 
 Still open beyond the current canonical document (none blocks Fontist's
-selection policy; callers supply coverage themselves where needed):
+selection policy):
 
 1. **Per-instance PostScript names** (`psname` helpers) when a variable
    font's named instances need distinct PostScript names; the index stores
@@ -138,8 +138,20 @@ selection policy; callers supply coverage themselves where needed):
    index: Fontist's discovery/resolution/fallback policy does not use them.
 
 The policy modules in `scoped`, `generic`, `metric`, `fallback`, `env` and
-`fontconfig` do not depend on fontisan-rs at all; they consume only
-`LocatedFont` rows and caller inputs.
+`fontconfig` do not parse font bytes; they consume only `LocatedFont` rows and
+caller inputs. The optional lazy coverage provider
+(`coverage::FontisanCoverage`) is the `fontisan-engine` bridge for the
+`ScopedFonts::fallback_for_auto` / `replacement_face_auto` paths and reads
+fontisan's authoritative `Font::coverage_ranges()` per face, cached by
+`(path, collection_index)`; without the feature those paths use `NoCoverage`.
+See `docs/discovery.md` for the coverage seam, optional platform font
+listing and incremental reload (fontist/fontist-rs#14).
+
+`face_facts` also exposes the bridge helpers these pieces use:
+`read_coverage_ranges(bytes, font_index)`, `read_coverage_ranges_path(path,
+collection_index)` (untruncated best-Unicode-cmap ranges) and
+`read_located_file(path)` (one `LocatedFont` row per face in collection order;
+collections `Some(0)`, `Some(1)`, ..., single-face files `None`).
 
 ## MSRV and dependencies
 
@@ -149,3 +161,9 @@ The policy modules in `scoped`, `generic`, `metric`, `fallback`, `env` and
 - `fontisan` is pinned to the published 0.1.9 crate (`Cargo.toml` /
   `Cargo.lock`); `fontisan-engine` remains an optional feature so the wasm
   and no-default-features builds carry the pure decision kernels alone.
+- The opt-in platform-listing features add only pure-Rust, target-gated
+  bindings: `platform-macos` uses `objc2-core-text` / `objc2-core-foundation`
+  0.3.2 (MSRV 1.71), `platform-windows` uses `windows` /
+  `windows-registry` 0.101 (MSRV 1.85). Both stay within the 1.85 MSRV floor,
+  have no C build scripts and compile no C; non-host targets and the default
+  features pull in neither. The wasm32 build enables neither feature.
