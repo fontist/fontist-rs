@@ -491,11 +491,14 @@ mod tests {
         }
     }
 
+    /// A path as a comparable string with `/` separators (Windows reports
+    /// `\` from directory listings).
+    fn path_string(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', "/")
+    }
+
     fn paths(files: &[FontFile]) -> Vec<String> {
-        files
-            .iter()
-            .map(|file| file.path.to_string_lossy().into_owned())
-            .collect()
+        files.iter().map(|file| path_string(&file.path)).collect()
     }
 
     fn set_mtime(path: &Path, secs: u64) {
@@ -514,19 +517,12 @@ mod tests {
         let b = dir.write("nested/b.otf", b"b");
         dir.write("notes.txt", b"ignored");
         dir.write(".staging/x.ttf", b"staged");
-        let catalog = FontCatalog::from_dirs([dir.path.clone()]);
-        let mut catalog = catalog;
+        let mut catalog = FontCatalog::from_dirs([dir.path.clone()]);
 
         let first = catalog.refresh();
         assert_eq!(first.generation, 1);
         assert_eq!(catalog.generation(), 1);
-        assert_eq!(
-            paths(&first.added),
-            vec![
-                a.to_string_lossy().into_owned(),
-                b.to_string_lossy().into_owned()
-            ]
-        );
+        assert_eq!(paths(&first.added), vec![path_string(&a), path_string(&b)]);
         assert!(first.changed.is_empty());
         assert!(first.removed.is_empty());
         assert_eq!(catalog.len(), 2);
@@ -545,17 +541,14 @@ mod tests {
         let c = dir.write("c.otc", b"c");
         let added = catalog.refresh();
         assert_eq!(added.generation, 2);
-        assert_eq!(paths(&added.added), vec![c.to_string_lossy().into_owned()]);
+        assert_eq!(paths(&added.added), vec![path_string(&c)]);
         assert!(added.changed.is_empty() && added.removed.is_empty());
 
         // A size change is a changed file.
         fs::write(&a, b"a-longer").expect("grow file");
         let changed = catalog.refresh();
         assert_eq!(changed.generation, 3);
-        assert_eq!(
-            paths(&changed.changed),
-            vec![a.to_string_lossy().into_owned()]
-        );
+        assert_eq!(paths(&changed.changed), vec![path_string(&a)]);
         assert_eq!(changed.changed[0].stamp.len, 8);
         assert!(changed.added.is_empty() && changed.removed.is_empty());
 
@@ -564,20 +557,14 @@ mod tests {
         set_mtime(&b, 1_700_000_000);
         let mtime_changed = catalog.refresh();
         assert_eq!(mtime_changed.generation, 4);
-        assert_eq!(
-            paths(&mtime_changed.changed),
-            vec![b.to_string_lossy().into_owned()]
-        );
+        assert_eq!(paths(&mtime_changed.changed), vec![path_string(&b)]);
         assert_ne!(mtime_changed.changed[0].stamp, before);
 
         // Removing a file is reported as removed with its last-known faces.
         fs::remove_file(&c).expect("remove c");
         let removed = catalog.refresh();
         assert_eq!(removed.generation, 5);
-        assert_eq!(
-            paths(&removed.removed),
-            vec![c.to_string_lossy().into_owned()]
-        );
+        assert_eq!(paths(&removed.removed), vec![path_string(&c)]);
         assert!(removed.added.is_empty() && removed.changed.is_empty());
         assert_eq!(catalog.len(), 2);
         assert_eq!(catalog.generation(), 5);
@@ -594,38 +581,26 @@ mod tests {
 
         let first = catalog.refresh();
         assert_eq!(first.generation, 1);
-        assert_eq!(
-            paths(&first.added),
-            vec![listed.to_string_lossy().into_owned()]
-        );
+        assert_eq!(paths(&first.added), vec![path_string(&listed)]);
         assert_eq!(catalog.source_files().len(), 1);
 
         // A folder that appears later is picked up on the next refresh.
         let later = dir.write("not-yet/later.ttf", b"later");
         let next = catalog.refresh();
         assert_eq!(next.generation, 2);
-        assert_eq!(
-            paths(&next.added),
-            vec![later.to_string_lossy().into_owned()]
-        );
+        assert_eq!(paths(&next.added), vec![path_string(&later)]);
 
         // Explicit files are deduplicated against scanned directories: the
         // directory occurrence (added first) keeps its position.
         let mut both = FontCatalog::from_dirs([dir.path.clone()]);
         both.add_file(&later);
         let first = both.refresh();
-        assert_eq!(
-            paths(&first.added),
-            vec![later.to_string_lossy().into_owned()]
-        );
+        assert_eq!(paths(&first.added), vec![path_string(&later)]);
 
         // A directory disappearing reports all its files as removed.
         fs::remove_dir_all(dir.path.join("not-yet")).expect("remove dir");
         let gone = catalog.refresh();
-        assert_eq!(
-            paths(&gone.removed),
-            vec![later.to_string_lossy().into_owned()]
-        );
+        assert_eq!(paths(&gone.removed), vec![path_string(&later)]);
         assert_eq!(catalog.len(), 1);
     }
 
