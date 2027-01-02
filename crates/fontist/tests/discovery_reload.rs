@@ -70,11 +70,12 @@ fn set_mtime(path: &Path, secs: u64) {
         .expect("set mtime");
 }
 
+fn path_string(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 fn file_paths(files: &[fontist::catalog::FontFile]) -> Vec<String> {
-    files
-        .iter()
-        .map(|file| file.path.to_string_lossy().into_owned())
-        .collect()
+    files.iter().map(|file| path_string(&file.path)).collect()
 }
 
 #[test]
@@ -119,10 +120,7 @@ fn catalog_refresh_reports_real_font_changes_and_invalidates_coverage() {
     assert_eq!(first.generation, 1);
     assert_eq!(
         file_paths(&first.added),
-        vec![
-            oriya_dest.to_string_lossy().into_owned(),
-            latin_dest.to_string_lossy().into_owned()
-        ]
+        vec![path_string(&oriya_dest), path_string(&latin_dest)]
     );
     assert!(first.changed.is_empty() && first.removed.is_empty());
 
@@ -166,10 +164,7 @@ fn catalog_refresh_reports_real_font_changes_and_invalidates_coverage() {
     set_mtime(&latin_dest, 1_600_000_100);
     let changed = catalog.refresh();
     assert_eq!(changed.generation, 2);
-    assert_eq!(
-        file_paths(&changed.changed),
-        vec![latin_dest.to_string_lossy().into_owned()]
-    );
+    assert_eq!(file_paths(&changed.changed), vec![path_string(&latin_dest)]);
     assert!(changed.added.is_empty() && changed.removed.is_empty());
     let lato = &changed.changed[0].faces[0];
     assert_eq!(lato.typographic_family(), "Lato");
@@ -205,10 +200,7 @@ fn catalog_refresh_reports_real_font_changes_and_invalidates_coverage() {
     fs::remove_file(&oriya_dest).expect("remove collection");
     let removed = catalog.refresh();
     assert_eq!(removed.generation, 3);
-    assert_eq!(
-        file_paths(&removed.removed),
-        vec![oriya_dest.to_string_lossy().into_owned()]
-    );
+    assert_eq!(file_paths(&removed.removed), vec![path_string(&oriya_dest)]);
     assert!(removed.added.is_empty() && removed.changed.is_empty());
     assert_eq!(removed.removed[0].faces.len(), 2);
     assert_eq!(removed.removed[0].faces[1].collection_index, Some(1));
