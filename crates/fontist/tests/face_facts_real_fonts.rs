@@ -91,6 +91,49 @@ fn reads_variable_axis_facts() {
 }
 
 #[test]
+fn coverage_ranges_helpers_and_file_enumeration_match_typed_faces() {
+    let Some(repo) = repo_available() else {
+        return;
+    };
+    let single = repo.join("spec/examples/fonts/overpass-regular.otf");
+    let bytes = std::fs::read(&single).expect("read Overpass");
+    let font = fontisan::sfnt::Font::load(&bytes, 0, fontisan::sfnt::Options::default())
+        .expect("load Overpass");
+    assert_eq!(
+        fontist::face_facts::read_coverage_ranges(&bytes, 0),
+        Some(font.coverage_ranges())
+    );
+    assert_eq!(
+        fontist::face_facts::read_coverage_ranges_path(&single, None),
+        Some(font.coverage_ranges())
+    );
+    assert_eq!(
+        fontist::face_facts::read_coverage_ranges_path(&single, Some(-1)),
+        None
+    );
+    let rows = fontist::face_facts::read_located_file(&single);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].collection_index, None);
+    assert_eq!(rows[0].family_name, "Overpass");
+
+    let collection = repo.join("spec/examples/fonts/NotoSansOriya.ttc");
+    let rows = fontist::face_facts::read_located_file(&collection);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].collection_index, Some(0));
+    assert_eq!(rows[1].collection_index, Some(1));
+    for (index, row) in rows.iter().enumerate() {
+        let bytes = std::fs::read(&collection).expect("read collection");
+        let font = fontisan::sfnt::Font::load(&bytes, index, fontisan::sfnt::Options::default())
+            .expect("load face");
+        assert_eq!(
+            fontist::face_facts::read_coverage_ranges_path(&collection, Some(index as i64)),
+            Some(font.coverage_ranges())
+        );
+        assert_eq!(row.path, collection.to_string_lossy());
+    }
+}
+
+#[test]
 fn canonical_document_and_typed_accessors_agree() {
     let Some(repo) = repo_available() else {
         return;

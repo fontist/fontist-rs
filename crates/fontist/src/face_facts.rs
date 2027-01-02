@@ -412,10 +412,77 @@ mod bridge {
         facts.apply_to(&mut entry);
         Some(entry)
     }
+
+    /// One face's authoritative coverage ranges from in-memory font bytes:
+    /// sorted inclusive `(start, end)` pairs from fontisan-rs's best Unicode
+    /// cmap subtable (format 12 preferred over format 4), untruncated.
+    /// `None` when the face cannot be loaded.
+    pub fn read_coverage_ranges(bytes: &[u8], font_index: usize) -> Option<Vec<(u32, u32)>> {
+        let font = Font::load(
+            bytes,
+            font_index,
+            Options {
+                mode: LoadingMode::Full,
+                lazy: false,
+            },
+        )
+        .ok()?;
+        Some(font.coverage_ranges())
+    }
+
+    /// [`read_coverage_ranges`] for one face of a file on disk: `None` when
+    /// the file or face cannot be read, or `collection_index` is negative.
+    pub fn read_coverage_ranges_path(
+        path: &std::path::Path,
+        collection_index: Option<i64>,
+    ) -> Option<Vec<(u32, u32)>> {
+        let index = match collection_index {
+            None => 0usize,
+            Some(index) => usize::try_from(index).ok()?,
+        };
+        let bytes = std::fs::read(path).ok()?;
+        read_coverage_ranges(&bytes, index)
+    }
+
+    /// Every face of a font file as located rows: one row per face, in
+    /// collection order. A collection's faces carry
+    /// `collection_index: Some(0)`, `Some(1)`, ...; a single-face file's row
+    /// carries `None`. Files that cannot be read, or faces with no readable
+    /// facts, yield no row; malformed files never panic.
+    pub fn read_located_file(path: &std::path::Path) -> Vec<LocatedFont> {
+        let Ok(bytes) = std::fs::read(path) else {
+            return Vec::new();
+        };
+        let Some(count) = fontisan::sfnt::face_count(&bytes).filter(|&count| count > 0) else {
+            return Vec::new();
+        };
+        let is_collection = count > 1;
+        let mut rows = Vec::with_capacity(count);
+        for index in 0..count {
+            let Some(facts) = read_face_facts(&bytes, index) else {
+                continue;
+            };
+            let mut entry = LocatedFont {
+                path: path.to_string_lossy().into_owned(),
+                collection_index: if is_collection {
+                    i64::try_from(index).ok()
+                } else {
+                    None
+                },
+                ..LocatedFont::default()
+            };
+            facts.apply_to(&mut entry);
+            rows.push(entry);
+        }
+        rows
+    }
 }
 
 #[cfg(feature = "fontisan-engine")]
-pub use bridge::{canonical_face_facts, read_face_facts, read_face_facts_path, read_located};
+pub use bridge::{
+    canonical_face_facts, read_coverage_ranges, read_coverage_ranges_path, read_face_facts,
+    read_face_facts_path, read_located, read_located_file,
+};
 
 #[cfg(test)]
 mod tests {

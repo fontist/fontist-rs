@@ -56,6 +56,25 @@ The kernel the language faces consume:
   value (macOS Apple font assets, Windows, XDG, Flatpak, Haiku, fontconfig
   `<dir>`/`<remap-dir>`/`<include>` reader) and Office font folders. No
   process state: every path is derived from the passed environment
+- `platform` — optional, opt-in platform font-listing sources behind
+  target-gated features: macOS CoreText (`platform-macos`: available font
+  collection descriptors and `CTFontManagerCopyAvailableFontURLs`) and
+  Windows DirectWrite/GDI/registry (`platform-windows`: system font
+  collection, GDI-loaded fonts through DirectWrite's GDI interop, and the
+  machine/per-user font registry). `list_fonts()` returns located rows and
+  `list_files()` the files; folder discovery stays the default and no
+  platform binding is pulled in on other targets
+- `catalog` — discovered-font catalog and incremental reload over
+  directories and explicit files: `FontCatalog` records each file's stamp
+  (length + modification time) and located faces; `refresh()` returns a
+  `FontReload` delta (`added`/`changed`/`removed`, generation) without a
+  process restart, in deterministic source order. `from_env` starts from the
+  platform font folders, `with_platform_listing()` adds the platform's
+  listed files; see `docs/discovery.md` (fontist/fontist-rs#14)
+- `coverage` — the coverage-range provider seam: `Coverage`, `RangeCoverage`
+  (with `from_face_facts` / `from_located_facts` constructors), `NoCoverage`
+  and the lazy, cached `FontisanCoverage` over fontisan-rs's best-Unicode
+  cmap ranges (`fontisan-engine`); missing files/faces yield no coverage
 - `generic` — CSS generic family lists (`sans-serif`, `serif`, `monospace`,
   `system-ui`) per platform and service, resolved through a catalog lookup
 - `metric` — metric-compatible candidates and the DesignCraft substitute
@@ -66,22 +85,26 @@ The kernel the language faces consume:
   `canonical_family`, `has_family`, `has_style`, `face` (resolution with
   substitution/fallback flags), `exact_face`, `traits_of`, `linked_style`,
   `axes`, `substitute_family`, `replacement_face`, `fallback_for`,
+  `fallback_for_styled` and their `*_auto` default-coverage variants
+  (`replacement_face_auto`, `fallback_for_auto`, `fallback_for_styled_auto`),
   `postscript_face`, `families`, `family_infos`, `styles` and
-  `generic_family` (fontist/fontist#706)
+  `generic_family` (fontist/fontist#706, fontist/fontist-rs#14)
 - `face_facts` — the bridge from `fontisan` 0.1.9's canonical face-facts
   document (`Font::face_facts_json`, `Font::traits`, `Font::codepoint_count`,
   `Font::coverage_ranges`, fontist/fontisan-rs#81) to the index face traits
   (names incl. WWS/localized aliases, PostScript name, weight/italic,
   kind/class/group, fvar axis facts, best-Unicode-cmap coverage count,
-  coverage ranges and truncation flag) and `LocatedFont` rows; see
+  coverage ranges and truncation flag) and `LocatedFont` rows; also
+  `read_coverage_ranges` / `read_coverage_ranges_path` and
+  `read_located_file` (every face of a file in collection order); see
   `docs/face-facts.md` for the split with fontisan-rs and remaining API
   needs
 
 ## Features
 
-- `fontisan-engine` (default) — OS/2 weight reading and the face-fact bridge
-  through `fontisan-rs` (pinned to the latest published crate,
-  `fontisan` 0.1.9).
+- `fontisan-engine` (default) — OS/2 weight reading, the face-fact bridge and
+  the lazy `FontisanCoverage` provider through `fontisan-rs` (pinned to the
+  latest published crate, `fontisan` 0.1.9).
 - `wasm` — the wasm32 C-ABI surface. Build the artifact for the TypeScript
   port without the font engine; the host reads each face's OS/2 weight and
   supplies the `(path, collection_index, weight)` rows to the kernel:
@@ -90,6 +113,12 @@ The kernel the language faces consume:
   cargo build --release --target wasm32-unknown-unknown \
     -p fontist --no-default-features --features wasm
   ```
+
+- `platform-macos` (macOS only) / `platform-windows` (Windows only) — opt-in
+  platform font listing; off by default, target-gated optional dependencies
+  through pure-Rust bindings (`objc2-core-text` / `objc2-core-foundation`,
+  `windows` / `windows-registry`), no C build scripts and no compiled C.
+  Other targets pull in neither binding.
 
 ## Conformance
 
@@ -105,6 +134,16 @@ The kernel the language faces consume:
 - `tests/index_corpus_parity.rs`, `tests/styles_corpus_parity.rs` and
   `tests/weights_ruby_parity.rs` are gated on `FONTIST_REPO` and compare
   directly against the Ruby gem.
+- `tests/coverage_provider.rs`, `tests/discovery_reload.rs` and
+  `tests/face_facts_real_fonts.rs` are gated on `FONTIST_REPO` and
+  `fontisan-engine`: they compare the lazy coverage provider with
+  fontisan-rs's typed ranges on static, collection and variable fixtures,
+  exercise the `*_auto` fallback/replacement paths without caller coverage,
+  and reload copied/replaced/removed real font files (including coverage
+  cache invalidation). Unit tests cover synthetic reload directories, file
+  stamps, range coverage from face facts, and missing/corrupt faces. Platform
+  listing tests run when `platform-macos` / `platform-windows` is enabled on
+  its target.
 - The scoped resolution/fallback policy and discovery tables are pinned to
   the Ruby reference tier by the Ruby gem's product-kernel conformance
   goldens (`spec/fixtures/conformance/goldens.json`), which every tier

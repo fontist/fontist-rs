@@ -30,6 +30,10 @@ use crate::located::{casecmp_eq, AxisFact, FontGroup, LocatedFont};
 use crate::metric::{self, FALLBACK_FAMILY};
 use serde::{Deserialize, Serialize};
 
+// Coverage lives in `crate::coverage` (the provider seam); the paths under
+// `fontist::scoped` stay re-exported so existing callers keep working.
+pub use crate::coverage::{Coverage, CoverageRanges, NoCoverage, RangeCoverage};
+
 /// A document's view of the font catalog: its own faces (`own`) take
 /// precedence over the shared catalog (`faces`: fontist-installed, user and
 /// system entries in that index order).
@@ -39,66 +43,6 @@ pub struct ScopedFonts<'a> {
     pub own: &'a [LocatedFont],
     /// Shared faces: fontist-installed, user, system — the index order.
     pub faces: &'a [LocatedFont],
-}
-
-/// Which characters a face covers, supplied by the caller (a fontisan-rs
-/// cmap read, or a test table): character coverage is a per-face fact, not
-/// policy.
-pub trait Coverage {
-    /// Whether `face` has a glyph for `c`.
-    fn covers(&self, face: &LocatedFont, c: char) -> bool;
-}
-
-/// Coverage that covers nothing (every fallback misses).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoCoverage;
-
-impl Coverage for NoCoverage {
-    fn covers(&self, _face: &LocatedFont, _c: char) -> bool {
-        false
-    }
-}
-
-/// Inclusive Unicode range coverage (`[start, end]`).
-pub type CoverageRanges = Vec<(u32, u32)>;
-
-/// Coverage from a per-face range table keyed by `(path, collection_index)`.
-/// The rows come from the caller's font reader (fontisan-rs).
-#[derive(Clone, Debug, Default)]
-pub struct RangeCoverage {
-    rows: Vec<((String, Option<i64>), CoverageRanges)>,
-}
-
-impl RangeCoverage {
-    /// Build from `(path, collection_index, ranges)` rows.
-    pub fn new(rows: Vec<(String, Option<i64>, CoverageRanges)>) -> Self {
-        Self {
-            rows: rows
-                .into_iter()
-                .map(|(path, index, ranges)| ((path, index), ranges))
-                .collect(),
-        }
-    }
-
-    /// The ranges of one face, if it has a row.
-    pub fn ranges(&self, face: &LocatedFont) -> Option<&[(u32, u32)]> {
-        let id = face.face_id();
-        self.rows
-            .iter()
-            .find(|(key, _)| *key == id)
-            .map(|(_, ranges)| ranges.as_slice())
-    }
-}
-
-impl Coverage for RangeCoverage {
-    fn covers(&self, face: &LocatedFont, c: char) -> bool {
-        let code = c as u32;
-        self.ranges(face).is_some_and(|ranges| {
-            ranges
-                .iter()
-                .any(|(start, end)| (*start..=*end).contains(&code))
-        })
-    }
 }
 
 /// The result of [`ScopedFonts::substitute_family`]: the family that stands
@@ -323,6 +267,17 @@ fn last_resort_face() -> LocatedFont {
         preferred_subfamily_name: Some("Regular".to_string()),
         ..LocatedFont::default()
     }
+}
+
+/// The coverage provider the `*_auto` convenience methods use: the lazy
+/// fontisan-rs provider with the `fontisan-engine` feature, else no coverage.
+#[cfg(feature = "fontisan-engine")]
+type DefaultCoverage = crate::coverage::FontisanCoverage;
+#[cfg(not(feature = "fontisan-engine"))]
+type DefaultCoverage = NoCoverage;
+
+fn default_coverage() -> DefaultCoverage {
+    DefaultCoverage::default()
 }
 
 impl<'a> ScopedFonts<'a> {
@@ -745,6 +700,23 @@ impl<'a> ScopedFonts<'a> {
         best
     }
 
+    /// [`Self::replacement_face`] using the default coverage provider: the
+    /// lazy fontisan-rs best-Unicode-cmap ranges with `fontisan-engine`, else
+    /// [`NoCoverage`]. No caller-built [`Coverage`] is needed.
+    ///
+    /// The provider is created per call; a host making many calls can build
+    /// one `FontisanCoverage` and pass it
+    /// to [`Self::replacement_face`] to share its cache.
+    pub fn replacement_face_auto(
+        &self,
+        family: &str,
+        style: &str,
+        characters: &[char],
+    ) -> LocatedFont {
+        let coverage = default_coverage();
+        self.replacement_face(family, style, characters, &coverage)
+    }
+
     /// Family names available (the document's and the catalog's), sorted and
     /// deduplicated.
     pub fn families(&self) -> Vec<String> {
@@ -812,6 +784,38 @@ impl<'a> ScopedFonts<'a> {
             }
         }
         self.loaded_fallback(c, exclude, coverage)
+    }
+
+    /// [`Self::fallback_for`] using the default coverage provider: the lazy
+    /// fontisan-rs best-Unicode-cmap ranges with `fontisan-engine`, else
+    /// [`NoCoverage`]. No caller-built [`Coverage`] is needed; missing files
+    /// and faces cover nothing (and never panic).
+    ///
+    /// The provider is created per call; a host making many calls can build
+    /// one `FontisanCoverage` and pass it
+    /// to [`Self::fallback_for`] to share its cache.
+    pub fn fallback_for_auto(
+        &self,
+        c: char,
+        exclude: Option<&(String, Option<i64>)>,
+        language: Option<&str>,
+        prefer_sans: Option<bool>,
+    ) -> Option<LocatedFont> {
+        self.fallback_for_styled_auto(c, exclude, language, prefer_sans)
+    }
+
+    /// [`Self::fallback_for_styled`] using the default coverage provider: the
+    /// lazy fontisan-rs best-Unicode-cmap ranges with `fontisan-engine`, else
+    /// [`NoCoverage`].
+    pub fn fallback_for_styled_auto(
+        &self,
+        c: char,
+        exclude: Option<&(String, Option<i64>)>,
+        language: Option<&str>,
+        prefer_sans: Option<bool>,
+    ) -> Option<LocatedFont> {
+        let coverage = default_coverage();
+        self.fallback_for_styled(c, exclude, language, prefer_sans, &coverage)
     }
 
     /// The face of `family` (the document's first, regular first) that covers
@@ -1414,6 +1418,28 @@ mod tests {
         let cjk_chars: Vec<char> = "字".chars().collect();
         let best = scope.replacement_face("Missing", "Regular", &cjk_chars, &NoCoverage);
         assert_eq!(best.family_name, FALLBACK_FAMILY);
+        assert_eq!(missing.family_name, "Missing");
+    }
+
+    #[test]
+    fn auto_fallback_and_replacement_need_no_caller_coverage_and_never_panic() {
+        // Synthetic paths don't exist: the default provider (fontisan's lazy
+        // provider with `fontisan-engine`, else `NoCoverage`) covers nothing.
+        let missing = face("Missing", "Regular", Some(400), Some(false));
+        let other = face("Inter", "Regular", Some(400), Some(false));
+        let faces = [missing.clone(), other];
+        let scope = scoped(&[], &faces);
+
+        assert!(scope
+            .fallback_for_auto('あ', Some(&missing.face_id()), None, None)
+            .is_none());
+        assert!(scope
+            .fallback_for_styled_auto('A', None, Some("en"), Some(false))
+            .is_none());
+
+        let chars: Vec<char> = "AB".chars().collect();
+        let chosen = scope.replacement_face_auto("Missing", "Regular", &chars);
+        assert_eq!(chosen.family_name, "Missing");
         assert_eq!(missing.family_name, "Missing");
     }
 
